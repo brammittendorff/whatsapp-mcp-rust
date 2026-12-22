@@ -16,14 +16,17 @@ pre { padding: 1rem; overflow-x: auto; border: 1px solid #8886; border-radius: 6
 <h2>Debian and Ubuntu</h2>
 <pre>sudo curl -fsSL https://brammittendorff.github.io/whatsapp-mcp-rust/whatsapp-mcp-rust.gpg \
   -o /usr/share/keyrings/whatsapp-mcp-rust.gpg
-echo "deb [signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] https://brammittendorff.github.io/whatsapp-mcp-rust/deb stable main" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] https://brammittendorff.github.io/whatsapp-mcp-rust/deb stable main" \
   | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
 sudo apt update
 sudo apt install whatsapp-mcp-rust</pre>
-<h2>Link your phone</h2>
+<h2>Set it up for yourself</h2>
+<p>Everyone who uses it does this once, as their normal user and without <code>sudo</code>.</p>
 <pre>systemctl --user enable --now whatsapp-mcp
-whatsapp-mcp pair
-claude mcp add --scope user whatsapp -- whatsapp-mcp mcp</pre>
+whatsapp-mcp pair</pre>
+<p>Then add it to your AI client and restart that client:</p>
+<pre>claude mcp add --scope user whatsapp -- whatsapp-mcp mcp   # Claude Code
+codex mcp add whatsapp -- whatsapp-mcp mcp                 # Codex</pre>
 <p>Docker, the list of tools and the source are on <a href="https://github.com/brammittendorff/whatsapp-mcp-rust">GitHub</a>.</p>
 <p><small>Unofficial. Not affiliated with WhatsApp or Meta.</small></p>
 </body>

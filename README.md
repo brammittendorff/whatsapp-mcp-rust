@@ -15,19 +15,38 @@ Debian 12 or newer and Ubuntu 22.04 or newer, on amd64 and arm64:
 ```sh
 sudo curl -fsSL https://brammittendorff.github.io/whatsapp-mcp-rust/whatsapp-mcp-rust.gpg \
   -o /usr/share/keyrings/whatsapp-mcp-rust.gpg
-echo "deb [signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] https://brammittendorff.github.io/whatsapp-mcp-rust/deb stable main" \
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] https://brammittendorff.github.io/whatsapp-mcp-rust/deb stable main" \
   | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
 sudo apt update
 sudo apt install whatsapp-mcp-rust
 ```
 
-Then, as your normal user:
+### Set it up for yourself
+
+`apt` installs the program for the whole computer. The rest is personal, so **everyone who uses it does this once**, as their normal user and without `sudo`.
+
+**1. Start the service and link your phone**
 
 ```sh
-systemctl --user enable --now whatsapp-mcp                # start the service
-whatsapp-mcp pair                                         # scan the QR code with your phone
-claude mcp add --scope user whatsapp -- whatsapp-mcp mcp  # add it to Claude Code
+systemctl --user enable --now whatsapp-mcp
+whatsapp-mcp config keep 3 months   # optional: default is 1 month, only useful before linking
+whatsapp-mcp pair
 ```
+
+Scan the code with WhatsApp > Settings > Linked devices > Link a device.
+
+**2. Add it to your AI client**
+
+```sh
+claude mcp add --scope user whatsapp -- whatsapp-mcp mcp   # Claude Code
+codex mcp add whatsapp -- whatsapp-mcp mcp                 # Codex
+```
+
+For other clients, add a stdio server with the command `whatsapp-mcp` and the argument `mcp`.
+
+**3. Restart the client.** It now has a `whatsapp` server.
+
+The ChatGPT website and app cannot use it, because the server only runs on your own computer.
 
 The service restarts by itself after an `apt upgrade`. To keep it running while you are logged out: `loginctl enable-linger`.
 
@@ -58,7 +77,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now whatsapp-mcp
 ```
 
-Then link your phone as above. Cargo does not update by itself: run the install command again and restart the service.
+Then link your phone and add it to your AI client as above. Cargo does not update by itself: run the install command again and restart the service.
 
 ## Tools
 
