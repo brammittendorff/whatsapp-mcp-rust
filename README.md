@@ -8,6 +8,14 @@ WhatsApp for Claude and other [MCP](https://modelcontextprotocol.io) clients. On
 - **No open port by default.** MCP clients use a socket that only your user can open. An HTTP API with OpenAPI docs is optional.
 - **Follows WhatsApp's version.** The current WhatsApp Web version is looked up when connecting.
 
+**In short:** [install it](#install), [link your phone and add it to Claude or Codex](#set-it-up-for-yourself), and ask away:
+
+> - Which WhatsApp messages still need an answer from me?
+> - What did we agree on in the Book club group this week?
+> - Tell Ann I'm running ten minutes late.
+
+More: [what is stored](#what-is-stored) · [photos and videos](#photos-and-videos) · [HTTP API](#http-api) · [updating](#updating) · [when something does not work](#when-something-does-not-work) · [removing it](#removing-it) · [privacy and risks](#privacy-and-risks)
+
 ## Install
 
 Debian 12 or newer and Ubuntu 22.04 or newer, on amd64 and arm64:
@@ -48,7 +56,7 @@ For other clients, add a stdio server with the command `whatsapp-mcp` and the ar
 
 The ChatGPT website and app cannot use it, because the server only runs on your own computer.
 
-The service restarts by itself after an `apt upgrade`. To keep it running while you are logged out: `loginctl enable-linger`.
+The service runs while you are logged in. To keep it running when you are not: `loginctl enable-linger`.
 
 ### Docker
 
@@ -103,24 +111,42 @@ Tue 2026-12-22
 
 ## What is stored
 
-Everything goes into a SQLite database in the data folder. You decide what stays:
+| | Default | Change it with |
+|---|---|---|
+| How long messages are kept | 1 month | `whatsapp-mcp config keep 2 weeks` |
+| Photos and videos saved automatically | off | `whatsapp-mcp config media all` |
+| Where they are saved | the data folder | `whatsapp-mcp config media to ~/WhatsApp` |
+
+`whatsapp-mcp config` shows your current settings. Changes apply immediately.
+
+**How long:** use days, weeks, months, years or `forever`.
+
+- A shorter period deletes older messages and their files **immediately**.
+- A longer period does not bring them back. WhatsApp only sends history when you link, so to keep more than a month of history, set this **before** `whatsapp-mcp pair`.
+- Names of chats and contacts are kept, so that you can still send to them.
+
+Messages are in a SQLite database in the data folder, `~/.local/share/whatsapp-mcp`.
+
+## Photos and videos
+
+By default nothing is saved until you ask for a file. To save photos and videos as they arrive:
 
 ```sh
-whatsapp-mcp config                          # show the settings
-whatsapp-mcp config keep 2 weeks             # days, weeks, months, years or forever; default 1 month
-whatsapp-mcp config media all                # store every image and video; default off
-whatsapp-mcp config media add "Family" "Ann" # only for these groups and people
+whatsapp-mcp config media all                 # from everyone
+whatsapp-mcp config media add "Family" "Ann"  # or only from these groups and people
 whatsapp-mcp config media remove "Ann"
 whatsapp-mcp config media off
-whatsapp-mcp config media to ~/WhatsApp      # where to save them; default is the data folder
 ```
 
-- A shorter period deletes older messages and their files **immediately**. A longer one does not bring them back: WhatsApp only sends history when you link. To keep more than a month of history, set this **before** `pair`.
-- Names of chats and contacts are kept, so that you can still send to them.
-- Automatic storage applies to messages that arrive after you turn it on, up to 100 MB per file. Choosing a person covers your direct chat with them, not what they post in groups.
-- Other attachments are downloaded when you ask for them.
+- This applies to messages that arrive after you turn it on, up to 100 MB per file.
+- Choosing a person covers your direct chat with them, not what they post in groups.
+- Voice notes and documents are only downloaded when you ask for them.
 
-### Where media is saved
+### Choose the folder
+
+```sh
+whatsapp-mcp config media to ~/WhatsApp
+```
 
 Every person and group gets a subfolder, with the date, time and message number in the file name:
 
@@ -129,6 +155,13 @@ WhatsApp/
   Family-120363000000000001/2026-12-22_1855_8512.jpg
   Ann-31600000001/2026-12-22_1902_8513.mp4
 ```
+
+> [!IMPORTANT]
+> **Files are deleted together with their message**, so after a month by default, in your own folder and in S3 too. To keep them, use `whatsapp-mcp config keep forever` or copy them somewhere else.
+
+Files saved before you change the folder stay where they are. `whatsapp-mcp config media to default` goes back to the data folder.
+
+### Or use S3
 
 You can use an S3 bucket instead of a folder, on AWS or a compatible service such as MinIO or Cloudflare R2. Put the access keys in `~/.config/whatsapp-mcp/env`:
 
@@ -146,8 +179,7 @@ whatsapp-mcp config media to s3://my-bucket/whatsapp
 ```
 
 - The destination is tested before it is saved, so a typo or missing permission shows up immediately.
-- **Files are deleted together with their message**, in your own folder and in S3 too. To keep them, use `whatsapp-mcp config keep forever`, or copy them somewhere else.
-- Files that were saved before you change the destination stay where they are.
+- The bucket gets the same subfolders as a normal folder.
 - If the disk is full or the bucket cannot be reached, automatic storage keeps trying.
 
 ## HTTP API
@@ -184,6 +216,44 @@ curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:8787/feed?after=0&wait=
 The API has no encryption of its own. Keep it on `127.0.0.1`, or put a reverse proxy with HTTPS in front.
 
 In Docker, add `-e WHATSAPP_MCP_HTTP=0.0.0.0:8787 -p 127.0.0.1:8787:8787` and read the token with `docker exec whatsapp-mcp cat /data/api-token`.
+
+## Updating
+
+```sh
+sudo apt update && sudo apt install --only-upgrade whatsapp-mcp-rust
+```
+
+The service restarts by itself. Your link, messages and settings stay, so there is no need to scan again. Clients that were open lose the connection: use `/mcp` in Claude Code to reconnect, or restart the client.
+
+With Docker: pull the image, remove the container and run it again as above. Everything is in the `whatsapp-mcp` volume.
+
+## When something does not work
+
+Start with `whatsapp-mcp status`.
+
+| What you see | What to do |
+|---|---|
+| "the whatsapp-mcp service is not running" | `systemctl --user enable --now whatsapp-mcp`, without `sudo` |
+| State `unpaired` | Run `whatsapp-mcp pair` and scan the code |
+| State `outdated` | WhatsApp no longer accepts this version: [update](#updating) |
+| The QR code does not scan | Make the terminal larger, so that the lines do not wrap |
+| Claude or Codex has no `whatsapp` server | [Add it](#set-it-up-for-yourself), then restart the client |
+| "is not one exact chat" when sending | Several names match. Use the full name or the phone number |
+| "WhatsApp has not confirmed message" | Check your phone before sending it again |
+| An old photo cannot be downloaded | WhatsApp has removed it from its servers |
+
+The log is in `journalctl --user -u whatsapp-mcp -n 50`. Check it for phone numbers before you share it.
+
+## Removing it
+
+```sh
+claude mcp remove whatsapp --scope user   # and/or: codex mcp remove whatsapp
+systemctl --user disable --now whatsapp-mcp
+sudo apt remove whatsapp-mcp-rust
+rm -r ~/.local/share/whatsapp-mcp         # deletes your stored messages and media
+```
+
+Then remove "WhatsApp MCP" on your phone under Linked devices.
 
 ## Commands
 

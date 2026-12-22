@@ -27,7 +27,16 @@ whatsapp-mcp pair</pre>
 <p>Then add it to your AI client and restart that client:</p>
 <pre>claude mcp add --scope user whatsapp -- whatsapp-mcp mcp   # Claude Code
 codex mcp add whatsapp -- whatsapp-mcp mcp                 # Codex</pre>
-<p>Docker, the list of tools and the source are on <a href="https://github.com/brammittendorff/whatsapp-mcp-rust">GitHub</a>.</p>
+<p>Now ask, for example: <em>which WhatsApp messages still need an answer from me?</em></p>
+<h2>Good to know</h2>
+<ul>
+<li>Messages are deleted after a month. Change it with <code>whatsapp-mcp config keep 3 months</code>, before <code>pair</code> if you want older history.</li>
+<li>Photos and videos are not saved automatically. Turn it on with <code>whatsapp-mcp config media all</code>, or for some people and groups with <code>whatsapp-mcp config media add "Family"</code>.</li>
+<li>Choose where they go with <code>whatsapp-mcp config media to ~/WhatsApp</code> or <code>s3://bucket/folder</code>.</li>
+</ul>
+<h2>Update</h2>
+<pre>sudo apt update &amp;&amp; sudo apt install --only-upgrade whatsapp-mcp-rust</pre>
+<p>Docker, the HTTP API, help with problems and the source are on <a href="https://github.com/brammittendorff/whatsapp-mcp-rust">GitHub</a>.</p>
 <p><small>Unofficial. Not affiliated with WhatsApp or Meta.</small></p>
 </body>
 </html>
