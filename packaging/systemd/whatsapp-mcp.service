@@ -1,6 +1,8 @@
 [Unit]
 Description=WhatsApp MCP service
 Documentation=https://github.com/brammittendorff/whatsapp-mcp-rust
+# Restarts this service after a package update.
+Wants=whatsapp-mcp-update.path
 
 [Service]
 # Optional: lines such as WHATSAPP_MCP_HTTP=127.0.0.1:8787
