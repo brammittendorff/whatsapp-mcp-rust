@@ -240,7 +240,6 @@ Start with `whatsapp-mcp status`.
 | Claude or Codex has no `whatsapp` server | [Add it](#set-it-up-for-yourself), then restart the client |
 | "is not one exact chat" when sending | Several names match. Use the full name or the phone number |
 | "WhatsApp has not confirmed message" | Check your phone before sending it again |
-| `apt` says the repository "doesn't support architecture 'i386'" | Harmless. Run the `echo "deb ..."` command from [Install](#install) again to hide it |
 | An old photo cannot be downloaded | WhatsApp has removed it from its servers |
 
 The log is in `journalctl --user -u whatsapp-mcp -n 50`. Check it for phone numbers before you share it.
