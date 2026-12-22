@@ -5,10 +5,10 @@ WhatsApp for Claude and other [MCP](https://modelcontextprotocol.io) clients. On
 - **One background service** holds the WhatsApp connection and saves every message in a local SQLite database.
 - **Small, fast tools.** Claude gets short lines of text instead of JSON, and can use chat names directly.
 - **Forgets by default.** Messages are deleted after a month, or after any period you choose.
-- **No open port by default.** MCP clients use a socket that only your user can open. An HTTP API with OpenAPI docs is optional.
+- **No open port by default.** MCP clients use a local connection that only your user can open. An HTTP API with OpenAPI docs is optional.
 - **Follows WhatsApp's version.** The current WhatsApp Web version is looked up when connecting.
 
-**In short:** [install it](#install), [link your phone and add it to Claude or Codex](#set-it-up-for-yourself), and ask away:
+**In short:** [install it](#install), run `whatsapp-mcp setup` to [link your phone and connect Claude or Codex](#set-it-up-for-yourself), and ask away:
 
 > - Which WhatsApp messages still need an answer from me?
 > - What did we agree on in the Book club group this week?
@@ -17,6 +17,21 @@ WhatsApp for Claude and other [MCP](https://modelcontextprotocol.io) clients. On
 More: [what is stored](#what-is-stored) · [photos and videos](#photos-and-videos) · [HTTP API](#http-api) · [updating](#updating) · [when something does not work](#when-something-does-not-work) · [removing it](#removing-it) · [privacy and risks](#privacy-and-risks)
 
 ## Install
+
+### Windows
+
+For Windows 10 and 11:
+
+1. Download [**whatsapp-mcp-setup.exe**](https://github.com/brammittendorff/whatsapp-mcp-rust/releases/latest/download/whatsapp-mcp-setup.exe) and run it. You do not need administrator rights.
+2. A window opens. Choose which AI clients to connect.
+3. Scan the QR code with WhatsApp > Settings > Linked devices > Link a device.
+4. Close your AI clients completely and start them again.
+
+Windows may warn about an unknown publisher, because the installer is not signed. Choose **More info > Run anyway**. To check your download first, compare `Get-FileHash whatsapp-mcp-setup.exe` with `SHA256SUMS` on the [release page](https://github.com/brammittendorff/whatsapp-mcp-rust/releases/latest).
+
+The service starts by itself when you sign in. To see the QR code or add a client later, open **Set up WhatsApp MCP** in the Start menu.
+
+### Debian and Ubuntu
 
 Debian 12 or newer and Ubuntu 22.04 or newer, on amd64 and arm64:
 
@@ -29,34 +44,34 @@ sudo apt update
 sudo apt install whatsapp-mcp-rust
 ```
 
-### Set it up for yourself
+#### Set it up for yourself
 
-`apt` installs the program for the whole computer. The rest is personal, so **everyone who uses it does this once**, as their normal user and without `sudo`.
+`apt` installs the program for the whole computer. The rest is personal, so **everyone who uses it does this once**, as their normal user and without `sudo`:
 
-**1. Start the service and link your phone**
+```sh
+whatsapp-mcp setup
+```
+
+It starts the service, offers to add WhatsApp to Claude Code, Claude Desktop and Codex, and shows the QR code to scan with your phone. You can run it again at any time.
+
+The service runs while you are logged in. To keep it running when you are not: `loginctl enable-linger`.
+
+<details>
+<summary>The same steps by hand, or for another client</summary>
 
 ```sh
 systemctl --user enable --now whatsapp-mcp
 whatsapp-mcp config keep 3 months   # optional: default is 1 month, only useful before linking
 whatsapp-mcp pair
-```
-
-Scan the code with WhatsApp > Settings > Linked devices > Link a device.
-
-**2. Add it to your AI client**
-
-```sh
 claude mcp add --scope user whatsapp -- whatsapp-mcp mcp   # Claude Code
 codex mcp add whatsapp -- whatsapp-mcp mcp                 # Codex
 ```
 
-For other clients, add a stdio server with the command `whatsapp-mcp` and the argument `mcp`.
+For other clients, add a stdio server with the command `whatsapp-mcp` and the argument `mcp`. Then restart the client.
 
-**3. Restart the client.** It now has a `whatsapp` server.
+</details>
 
 The ChatGPT website and app cannot use it, because the server only runs on your own computer.
-
-The service runs while you are logged in. To keep it running when you are not: `loginctl enable-linger`.
 
 ### Docker
 
@@ -69,7 +84,7 @@ claude mcp add --scope user whatsapp -- docker exec -i whatsapp-mcp whatsapp-mcp
 
 Every other `whatsapp-mcp` command works the same way, after `docker exec whatsapp-mcp`. Everything is kept in the `whatsapp-mcp` volume, so you can remove the container and run it again without scanning.
 
-**On Windows,** use the same commands with Docker Desktop in PowerShell, with the first one on a single line without the `\`. Let Docker Desktop start when you sign in.
+**On Windows,** the [installer](#windows) is easier. If you prefer Docker, use the same commands with Docker Desktop in PowerShell, with the first one on a single line without the `\`. Let Docker Desktop start when you sign in.
 
 **With S3,** put the keys in a file `s3.env`, without quotes around the values:
 
@@ -146,7 +161,7 @@ Tue 2026-12-22
 - A longer period does not bring them back. WhatsApp only sends history when you link, so to keep more than a month of history, set this **before** `whatsapp-mcp pair`.
 - Names of chats and contacts are kept, so that you can still send to them.
 
-Messages are in a SQLite database in the data folder, `~/.local/share/whatsapp-mcp`.
+Messages are in a SQLite database in the data folder: `~/.local/share/whatsapp-mcp`, or on Windows `%LOCALAPPDATA%\whatsapp-mcp`.
 
 ## Photos and videos
 
@@ -184,7 +199,7 @@ Files saved before you change the folder stay where they are. `whatsapp-mcp conf
 
 ### Or use S3
 
-You can use an S3 bucket instead of a folder, on AWS or a compatible service such as MinIO or Cloudflare R2. Put the access keys in `~/.config/whatsapp-mcp/env`:
+You can use an S3 bucket instead of a folder, on AWS or a compatible service such as MinIO or Cloudflare R2. Put the access keys in `~/.config/whatsapp-mcp/env` (on Windows: the same lines in `%LOCALAPPDATA%\whatsapp-mcp\env`, then `whatsapp-mcp stop` and `whatsapp-mcp start`):
 
 ```sh
 mkdir -p ~/.config/whatsapp-mcp && touch ~/.config/whatsapp-mcp/env && chmod 600 ~/.config/whatsapp-mcp/env
@@ -246,6 +261,8 @@ sudo apt update && sudo apt install --only-upgrade whatsapp-mcp-rust
 
 The service restarts by itself. Your link, messages and settings stay, so there is no need to scan again. Clients that were open lose the connection: use `/mcp` in Claude Code to reconnect, or restart the client.
 
+On Windows: download and run the [installer](#windows) again.
+
 With Docker: pull the image, remove the container and run it again as above. Everything is in the `whatsapp-mcp` volume.
 
 ## When something does not work
@@ -254,16 +271,16 @@ Start with `whatsapp-mcp status`.
 
 | What you see | What to do |
 |---|---|
-| "the whatsapp-mcp service is not running" | `systemctl --user enable --now whatsapp-mcp`, without `sudo` |
-| State `unpaired` | Run `whatsapp-mcp pair` and scan the code |
+| "the whatsapp-mcp service is not running" | Linux: `systemctl --user enable --now whatsapp-mcp`, without `sudo`. Windows: `whatsapp-mcp start` |
+| WhatsApp is no longer linked, or state `unpaired` | Ask Claude to "link my WhatsApp", or run `whatsapp-mcp pair`, and scan the code |
 | State `outdated` | WhatsApp no longer accepts this version: [update](#updating) |
 | The QR code does not scan | Make the terminal larger, so that the lines do not wrap |
-| Claude or Codex has no `whatsapp` server | [Add it](#set-it-up-for-yourself), then restart the client |
+| Claude or Codex has no `whatsapp` server | Run `whatsapp-mcp setup`, then close the client completely and start it again |
 | "is not one exact chat" when sending | Several names match. Use the full name or the phone number |
 | "WhatsApp has not confirmed message" | Check your phone before sending it again |
 | An old photo cannot be downloaded | WhatsApp has removed it from its servers |
 
-The log is in `journalctl --user -u whatsapp-mcp -n 50`. Check it for phone numbers before you share it.
+The log is in `journalctl --user -u whatsapp-mcp -n 50`, or on Windows in `%LOCALAPPDATA%\whatsapp-mcp\service.log`. Check it for phone numbers before you share it.
 
 ## Removing it
 
@@ -273,6 +290,8 @@ systemctl --user disable --now whatsapp-mcp
 sudo apt remove whatsapp-mcp-rust
 rm -r ~/.local/share/whatsapp-mcp         # deletes your stored messages and media
 ```
+
+On Windows: remove **WhatsApp MCP** under Settings > Apps. It asks whether to delete your messages too. Remove the `whatsapp` server from your AI clients yourself.
 
 Then remove "WhatsApp MCP" on your phone under Linked devices.
 

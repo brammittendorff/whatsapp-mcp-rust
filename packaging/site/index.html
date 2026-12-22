@@ -13,6 +13,8 @@ pre { padding: 1rem; overflow-x: auto; border: 1px solid #8886; border-radius: 6
 <body>
 <h1>whatsapp-mcp-rust</h1>
 <p>WhatsApp for Claude and other MCP clients. One Rust program, with your messages stored on your own machine.</p>
+<h2>Windows</h2>
+<p>Download and run <a href="https://github.com/brammittendorff/whatsapp-mcp-rust/releases/latest/download/whatsapp-mcp-setup.exe">whatsapp-mcp-setup.exe</a>, choose your AI clients and scan the QR code. Windows may warn about an unknown publisher, because the installer is not signed: choose More info, then Run anyway.</p>
 <h2>Debian and Ubuntu</h2>
 <pre>sudo curl -fsSL https://brammittendorff.github.io/whatsapp-mcp-rust/whatsapp-mcp-rust.gpg \
   -o /usr/share/keyrings/whatsapp-mcp-rust.gpg
@@ -20,21 +22,17 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/whats
   | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
 sudo apt update
 sudo apt install whatsapp-mcp-rust</pre>
-<h2>Set it up for yourself</h2>
-<p>Everyone who uses it does this once, as their normal user and without <code>sudo</code>.</p>
-<pre>systemctl --user enable --now whatsapp-mcp
-whatsapp-mcp pair</pre>
-<p>Then add it to your AI client and restart that client:</p>
-<pre>claude mcp add --scope user whatsapp -- whatsapp-mcp mcp   # Claude Code
-codex mcp add whatsapp -- whatsapp-mcp mcp                 # Codex</pre>
+<p>Then, everyone who uses it does this once, as their normal user and without <code>sudo</code>. It links your phone and connects Claude or Codex:</p>
+<pre>whatsapp-mcp setup</pre>
 <p>Now ask, for example: <em>which WhatsApp messages still need an answer from me?</em></p>
 <h2>Good to know</h2>
 <ul>
-<li>Messages are deleted after a month. Change it with <code>whatsapp-mcp config keep 3 months</code>, before <code>pair</code> if you want older history.</li>
+<li>Messages are deleted after a month. Change it with <code>whatsapp-mcp config keep 3 months</code>, before linking if you want older history.</li>
 <li>Photos and videos are not saved automatically. Turn it on with <code>whatsapp-mcp config media all</code>, or for some people and groups with <code>whatsapp-mcp config media add "Family"</code>.</li>
 <li>Choose where they go with <code>whatsapp-mcp config media to ~/WhatsApp</code> or <code>s3://bucket/folder</code>.</li>
 </ul>
 <h2>Update</h2>
+<p>On Windows, run the installer again. On Debian and Ubuntu:</p>
 <pre>sudo apt update &amp;&amp; sudo apt install --only-upgrade whatsapp-mcp-rust</pre>
 <p>Docker, the HTTP API, help with problems and the source are on <a href="https://github.com/brammittendorff/whatsapp-mcp-rust">GitHub</a>.</p>
 <p><small>Unofficial. Not affiliated with WhatsApp or Meta.</small></p>

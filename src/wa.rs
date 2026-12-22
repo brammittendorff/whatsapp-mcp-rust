@@ -121,7 +121,7 @@ impl WhatsApp {
         self.status.read().unwrap().clone()
     }
 
-    fn update(&self, f: impl FnOnce(&mut Status)) {
+    pub(crate) fn update(&self, f: impl FnOnce(&mut Status)) {
         f(&mut self.status.write().unwrap());
     }
 

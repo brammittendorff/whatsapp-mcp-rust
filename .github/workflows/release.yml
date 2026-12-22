@@ -1,6 +1,7 @@
 name: Release
 
 # Create a release on GitHub with a tag such as 0.2.0. This builds the packages,
+# the Windows installer,
 # the Docker image and the apt repository on GitHub Pages from that tag.
 on:
   release:
@@ -50,8 +51,8 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Take the version from the tag
         run: |
-          version=${GITHUB_REF_NAME#v}
-          echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "Not a version tag: $GITHUB_REF_NAME"; exit 1; }
+          version=$GITHUB_REF_NAME
+          echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "Use a tag such as 0.2.0, without a v: $GITHUB_REF_NAME"; exit 1; }
           sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
           sed -i "/^name = \"whatsapp-mcp-rust\"\$/{n;s/.*/version = \"$version\"/}" Cargo.lock
           echo "VERSION=$version" >> "$GITHUB_ENV"
@@ -67,6 +68,31 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    needs: check
+    name: Build Windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the version from the tag
+        shell: bash
+        run: |
+          version=$GITHUB_REF_NAME
+          echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "Use a tag such as 0.2.0, without a v: $GITHUB_REF_NAME"; exit 1; }
+          sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
+          sed -i "/^name = \"whatsapp-mcp-rust\"\$/{n;s/.*/version = \"$version\"/}" Cargo.lock
+      - run: cargo build --release --locked --all-features
+      - run: packaging/windows/build.ps1 -Version $env:GITHUB_REF_NAME -Binaries target/release -Output dist
+      - name: Install, use, update and remove it
+        run: packaging/windows/test.ps1 -Installer dist/whatsapp-mcp-setup.exe -Version $env:GITHUB_REF_NAME
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-windows
           path: dist/
           if-no-files-found: error
 
@@ -109,7 +135,7 @@ jobs:
       - run: docker run --rm "$IMAGE:$GITHUB_REF_NAME" --version
 
   release-files:
-    needs: build
+    needs: [build, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -123,15 +149,17 @@ jobs:
           merge-multiple: true
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.deb
+          subject-path: |
+            dist/*.deb
+            dist/*.exe
       - name: Add the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
-          sha256sum ./*.deb > SHA256SUMS
-          gh release upload "$GITHUB_REF_NAME" ./*.deb SHA256SUMS --clobber
+          sha256sum ./*.deb ./*.exe > SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" ./*.deb ./*.exe SHA256SUMS --clobber
 
   apt-site:
     name: Apt repository
@@ -173,7 +201,7 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
           sudo apt-get update
           sudo apt-get install -y whatsapp-mcp-rust
-          test "$(whatsapp-mcp --version)" = "whatsapp-mcp ${GITHUB_REF_NAME#v}"
+          test "$(whatsapp-mcp --version)" = "whatsapp-mcp $GITHUB_REF_NAME"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site

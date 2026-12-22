@@ -13,6 +13,7 @@ mod store;
 mod wa;
 
 use std::fs::File;
+use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,8 +27,8 @@ const HELP: &str = "\
 whatsapp-mcp: WhatsApp for MCP clients, stored locally
 
 Usage:
-  whatsapp-mcp setup    Start here: starts the service, links your phone and adds
-                        WhatsApp to your AI clients (--yes adds without asking)
+  whatsapp-mcp setup    Start here: starts the service, adds WhatsApp to your AI
+                        clients and links your phone (--yes: do not ask)
   whatsapp-mcp pair     Link your phone by scanning a QR code
   whatsapp-mcp status   Show the connection state
   whatsapp-mcp config   Show or change what is stored (see below)
@@ -224,7 +225,29 @@ async fn setup(yes: bool) -> Result<()> {
         os::start_service()?;
     }
     let mut control = Control(BufReader::new(connect().await?));
-    println!("   Running in the background.\n\n2. Your phone");
+    // Before the phone: a connected client can show the QR code as well.
+    println!("   Running in the background.\n\n2. Your AI clients");
+    let clients = setup::clients();
+    if clients.is_empty() {
+        println!(
+            "   Found no Claude Code, Claude Desktop or Codex. In another MCP client, add a\n   \
+             server with this command: \"{}\" mcp",
+            std::env::current_exe()?.display()
+        );
+    }
+    for client in &clients {
+        let name = client.name();
+        if !yes && !setup::agreed(&format!("   Add WhatsApp to {name}?"))? {
+            println!("   {name}: skipped. Run whatsapp-mcp setup again to add it.");
+            continue;
+        }
+        match client.add() {
+            Ok(true) => println!("   {name}: added. Close it completely and start it again."),
+            Ok(false) => println!("   {name}: already has a whatsapp server."),
+            Err(e) => println!("   {name}: could not be added: {e:#}"),
+        }
+    }
+    println!("\n3. Your phone");
     let mut now = control.ask("whatsapp/status").await?;
     for _ in 0..40 {
         if now["state"] != "starting" {
@@ -253,28 +276,6 @@ async fn setup(yes: bool) -> Result<()> {
             }
         }
         pair().await?;
-    }
-
-    println!("\n3. Your AI clients");
-    let clients = setup::clients();
-    if clients.is_empty() {
-        println!(
-            "   Found no Claude Code, Claude Desktop or Codex. In another MCP client, add a\n   \
-             server with this command: \"{}\" mcp",
-            std::env::current_exe()?.display()
-        );
-    }
-    for client in &clients {
-        let name = client.name();
-        if !yes && !setup::agreed(&format!("   Add WhatsApp to {name}?"))? {
-            println!("   {name}: skipped. Run whatsapp-mcp setup again to add it.");
-            continue;
-        }
-        match client.add() {
-            Ok(true) => println!("   {name}: added. Close it completely and start it again."),
-            Ok(false) => println!("   {name}: already has a whatsapp server."),
-            Err(e) => println!("   {name}: could not be added: {e:#}"),
-        }
     }
     println!("\nDone. Try asking: which WhatsApp messages still need an answer from me?");
     Ok(())
@@ -337,7 +338,12 @@ async fn pair() -> Result<()> {
             }
             "outdated" => bail!("WhatsApp rejected this version as outdated; update the package"),
             "unpaired" if asked && !shown.is_empty() => {
-                bail!("the QR codes expired; run whatsapp-mcp pair again")
+                if !std::io::stdin().is_terminal() {
+                    bail!("the QR codes expired; run whatsapp-mcp pair again");
+                }
+                setup::ask("The code has expired. Press Enter for a new one.")?;
+                shown.clear();
+                continue;
             }
             "unpaired" => {
                 control.ask("whatsapp/pair").await?;
