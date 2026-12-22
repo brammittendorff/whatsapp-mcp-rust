@@ -147,7 +147,7 @@ In Docker, add `-e WHATSAPP_MCP_HTTP=0.0.0.0:8787 -p 127.0.0.1:8787:8787` and re
 
 ## Releasing
 
-Change `version` in `Cargo.toml`, commit, and push a matching tag such as `v0.2.0`. GitHub Actions then builds and tests the packages, the Docker image, the GitHub release and the apt repository. The apt repository is signed with the `GPG_PRIVATE_KEY` secret.
+Change `version` in `Cargo.toml`, commit, and push a matching tag such as `v0.2.0`. GitHub Actions then runs the lint and tests, and builds the packages, the Docker image, the GitHub release and the apt repository. The apt repository is signed with the `GPG_PRIVATE_KEY` secret.
 
 ## License
 

@@ -260,7 +260,7 @@ async fn pair() -> Result<()> {
         }
         if let Some(code) = s["qr"].as_str().filter(|c| *c != shown) {
             println!("\nOn your phone: WhatsApp > Settings > Linked devices > Link a device\n");
-            println!("{}", qr::text(code)?);
+            println!("{}", qr::terminal(code)?);
             shown = code.to_string();
             asked = true;
         }
