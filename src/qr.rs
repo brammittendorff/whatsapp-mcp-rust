@@ -19,6 +19,15 @@ pub fn text(code: &str) -> Result<String> {
         .build())
 }
 
+/// For a real terminal: fixed black on white, so that it scans on any theme.
+pub fn terminal(code: &str) -> Result<String> {
+    let drawn = encode(code)?.render::<Dense1x2>().build();
+    Ok(drawn
+        .lines()
+        .map(|line| format!("\x1b[38;5;16;48;5;231m{line}\x1b[0m\n"))
+        .collect())
+}
+
 pub fn png(code: &str) -> Result<Vec<u8>> {
     let qr = encode(code)?;
     let (modules, colors) = (qr.width(), qr.to_colors());
@@ -50,6 +59,12 @@ mod tests {
     fn both_forms_are_drawn() {
         let code = "2@".to_string() + &"x".repeat(230);
         assert!(super::text(&code).unwrap().lines().count() > 20);
+        let drawn = super::terminal(&code).unwrap();
+        assert!(
+            drawn
+                .lines()
+                .all(|l| l.starts_with("\x1b[") && l.ends_with("\x1b[0m"))
+        );
         assert!(super::png(&code).unwrap().starts_with(b"\x89PNG"));
     }
 }
