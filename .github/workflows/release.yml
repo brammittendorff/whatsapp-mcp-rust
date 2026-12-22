@@ -164,13 +164,16 @@ jobs:
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
           scripts/build-site.sh dist site
           rm -rf "$GNUPGHOME"
-      - name: Install from the new repository
+      - name: Install from the new repository, like a user would
         run: |
-          echo "deb [signed-by=$PWD/site/whatsapp-mcp-rust.gpg] file:$PWD/site/deb stable main" \
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory site &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/whatsapp-mcp-rust.gpg \
+            | sudo tee /usr/share/keyrings/whatsapp-mcp-rust.gpg >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] http://127.0.0.1:8000/deb stable main" \
             | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
           sudo apt-get update
           sudo apt-get install -y whatsapp-mcp-rust
-          whatsapp-mcp --version
+          test "$(whatsapp-mcp --version)" = "whatsapp-mcp ${GITHUB_REF_NAME#v}"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: site
