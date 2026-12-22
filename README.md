@@ -67,6 +67,27 @@ docker exec -it whatsapp-mcp whatsapp-mcp pair
 claude mcp add --scope user whatsapp -- docker exec -i whatsapp-mcp whatsapp-mcp mcp
 ```
 
+Every other `whatsapp-mcp` command works the same way, after `docker exec whatsapp-mcp`. Everything is kept in the `whatsapp-mcp` volume, so you can remove the container and run it again without scanning.
+
+**On Windows,** use the same commands with Docker Desktop in PowerShell, with the first one on a single line without the `\`. Let Docker Desktop start when you sign in.
+
+**With S3,** put the keys in a file `s3.env`, without quotes around the values:
+
+```
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=eu-central-1
+```
+
+Add `--env-file s3.env` to `docker run`, then choose the bucket, which must already exist:
+
+```sh
+docker exec whatsapp-mcp whatsapp-mcp config media to s3://my-bucket/whatsapp
+docker exec whatsapp-mcp whatsapp-mcp config media all
+```
+
+After changing `s3.env`, remove the container and run it again; a restart does not read the file. More about S3 under [photos and videos](#photos-and-videos).
+
 ### With Cargo
 
 Needs Rust 1.95 or newer and a C compiler:
