@@ -5,15 +5,15 @@ mod http;
 mod ingest;
 mod mcp;
 mod media;
+mod os;
 mod qr;
 mod settings;
+mod setup;
 mod store;
 mod wa;
 
-use std::fs::{DirBuilder, File, Permissions};
-use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,17 +21,20 @@ use anyhow::{Context, Result, bail};
 use log::{info, warn};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 
 const HELP: &str = "\
 whatsapp-mcp: WhatsApp for MCP clients, stored locally
 
 Usage:
-  whatsapp-mcp serve    Run the background service (normally via systemd)
+  whatsapp-mcp setup    Start here: starts the service, links your phone and adds
+                        WhatsApp to your AI clients (--yes adds without asking)
   whatsapp-mcp pair     Link your phone by scanning a QR code
   whatsapp-mcp status   Show the connection state
   whatsapp-mcp config   Show or change what is stored (see below)
   whatsapp-mcp mcp      Speak MCP on stdin/stdout; for use by MCP clients
+  whatsapp-mcp serve    Run the service in this window
+  whatsapp-mcp start    Start the service in the background (Windows)
+  whatsapp-mcp stop     Stop it (Windows)
 
 Settings:
   config keep 2 weeks          Forget messages after this period: days, weeks,
@@ -43,7 +46,8 @@ Settings:
                                person or group; or s3://bucket/prefix, or default
 
 Environment:
-  WHATSAPP_MCP_DIR          Data folder (default ~/.local/share/whatsapp-mcp)
+  WHATSAPP_MCP_DIR          Data folder (default ~/.local/share/whatsapp-mcp,
+                            on Windows %LOCALAPPDATA%\\whatsapp-mcp)
   WHATSAPP_MCP_DEVICE_NAME  Name shown under Linked devices (default WhatsApp MCP)
   WHATSAPP_MCP_HTTP         Address for the HTTP API, such as 127.0.0.1:8787
                             (default off)
@@ -54,13 +58,27 @@ Environment:
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    os::prepare_terminal();
     let command = std::env::args().nth(1).unwrap_or_default();
     match command.as_str() {
         "serve" => serve().await,
+        "setup" => setup(std::env::args().any(|a| a == "--yes")).await,
         "pair" => pair().await,
         "status" => status().await,
         "config" => config(std::env::args().skip(2).collect()).await,
         "mcp" => proxy().await,
+        #[cfg(windows)]
+        "start" => {
+            os::start_service()?;
+            connect().await?;
+            println!("The service is running.");
+            Ok(())
+        }
+        #[cfg(windows)]
+        "stop" => stop().await,
+        // Started by whatsapp-mcp-background.exe.
+        #[cfg(windows)]
+        "background" => os::background(&data_dir()?),
         "--version" | "-V" => {
             println!("whatsapp-mcp {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -74,22 +92,10 @@ async fn main() -> Result<()> {
 }
 
 fn data_dir() -> Result<PathBuf> {
-    let var = |name| {
-        std::env::var_os(name)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    if let Some(dir) = var("WHATSAPP_MCP_DIR") {
-        return Ok(dir);
+    match std::env::var_os("WHATSAPP_MCP_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => Ok(dir.into()),
+        None => Ok(os::data_base()?.join("whatsapp-mcp")),
     }
-    let base = var("XDG_DATA_HOME")
-        .or_else(|| Some(var("HOME")?.join(".local/share")))
-        .context("HOME is not set")?;
-    Ok(base.join("whatsapp-mcp"))
-}
-
-fn socket(dir: &Path) -> PathBuf {
-    dir.join("mcp.sock")
 }
 
 async fn serve() -> Result<()> {
@@ -101,9 +107,8 @@ async fn serve() -> Result<()> {
     .init();
 
     let dir = data_dir()?;
-    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     // Session keys and messages: nobody else on this machine gets in.
-    std::fs::set_permissions(&dir, Permissions::from_mode(0o700))?;
+    os::private_dir(&dir)?;
     let lock = File::create(dir.join("lock"))?;
     if lock.try_lock().is_err() {
         bail!(
@@ -119,25 +124,17 @@ async fn serve() -> Result<()> {
         .unwrap_or_else(|| "WhatsApp MCP".into());
     let app = wa::WhatsApp::new(store, &dir, device);
 
-    // The lock is ours, so a socket that is still there is a leftover.
-    let path = socket(&dir);
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
-    }
-    let listener = UnixListener::bind(&path)
-        .with_context(|| format!("cannot listen on {}", path.display()))?;
-    std::fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+    let mut listener = os::Listener::bind(&dir)?;
     info!("whatsapp-mcp {} ready", env!("CARGO_PKG_VERSION"));
 
     let clients = app.clone();
-    tokio::spawn(async move {
+    let accepting = tokio::spawn(async move {
         loop {
             match listener.accept().await {
-                Ok((stream, _)) => {
+                Ok(stream) => {
                     let app = clients.clone();
                     tokio::spawn(async move {
-                        let (input, output) = stream.into_split();
+                        let (input, output) = tokio::io::split(stream);
                         if let Err(e) = mcp::serve(app, input, output).await {
                             warn!("MCP client connection ended: {e:#}");
                         }
@@ -161,16 +158,18 @@ async fn serve() -> Result<()> {
     tokio::spawn(app.clone().fetch_media());
 
     let result = app.run().await;
-    let _ = std::fs::remove_file(&path);
+    // Takes the listener with it, which cleans up after itself.
+    accepting.abort();
+    let _ = accepting.await;
     result
 }
 
-async fn connect() -> Result<UnixStream> {
-    let path = socket(&data_dir()?);
+async fn connect() -> Result<os::Stream> {
+    let dir = data_dir()?;
     let mut last = None;
     // An MCP client may start at login, just before the service is ready.
     for _ in 0..20 {
-        match UnixStream::connect(&path).await {
+        match os::connect(&dir).await {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
         }
@@ -178,18 +177,25 @@ async fn connect() -> Result<UnixStream> {
     }
     Err(last.unwrap()).with_context(|| {
         format!(
-            "the whatsapp-mcp service is not running (no answer on {}).\n\
-             Start it with: systemctl --user enable --now whatsapp-mcp",
-            path.display()
+            "the whatsapp-mcp service is not running (no answer in {}).\n\
+             Start it with: {}",
+            dir.display(),
+            os::START_HINT
         )
     })
 }
 
 async fn proxy() -> Result<()> {
-    let (mut from_service, mut to_service) = connect().await?.into_split();
+    let (mut from_service, mut to_service) = tokio::io::split(connect().await?);
     let requests = tokio::spawn(async move {
         tokio::io::copy(&mut tokio::io::stdin(), &mut to_service).await?;
         // Half-close, so that answers still under way are delivered.
+        if cfg!(windows) {
+            let goodbye = json!({"jsonrpc": "2.0", "method": mcp::GOODBYE});
+            to_service
+                .write_all(format!("\n{goodbye}\n").as_bytes())
+                .await?;
+        }
         to_service.shutdown().await
     });
     tokio::io::copy(&mut from_service, &mut tokio::io::stdout()).await?;
@@ -198,7 +204,83 @@ async fn proxy() -> Result<()> {
     std::process::exit(0);
 }
 
-struct Control(BufReader<UnixStream>);
+#[cfg(windows)]
+async fn stop() -> Result<()> {
+    let dir = data_dir()?;
+    os::request_stop(&dir)?;
+    if let Ok(stream) = os::connect(&dir).await {
+        // It may hang up before answering; what counts is that it goes away.
+        let _ = Control(BufReader::new(stream)).ask("whatsapp/stop").await;
+    }
+    os::wait_until_stopped(&dir).await?;
+    println!("The service is stopped.");
+    Ok(())
+}
+
+async fn setup(yes: bool) -> Result<()> {
+    println!("1. Service");
+    let running = os::connect(&data_dir()?).await.is_ok();
+    if !running {
+        os::start_service()?;
+    }
+    let mut control = Control(BufReader::new(connect().await?));
+    println!("   Running in the background.\n\n2. Your phone");
+    let mut now = control.ask("whatsapp/status").await?;
+    for _ in 0..40 {
+        if now["state"] != "starting" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        now = control.ask("whatsapp/status").await?;
+    }
+    if let Some(account) = now["account"].as_str() {
+        println!("   Already linked to {account}.");
+    } else {
+        // Only matters before linking: history is sent once.
+        loop {
+            let keep = setup::ask(
+                "   How long should messages be kept, such as 3 months or forever? [1 month]",
+            )?;
+            if keep.is_empty() {
+                break; // Also when nobody is there to answer.
+            }
+            match control
+                .send("whatsapp/settings", json!({"keep": keep}))
+                .await
+            {
+                Ok(_) => break,
+                Err(e) => println!("   {e:#}"),
+            }
+        }
+        pair().await?;
+    }
+
+    println!("\n3. Your AI clients");
+    let clients = setup::clients();
+    if clients.is_empty() {
+        println!(
+            "   Found no Claude Code, Claude Desktop or Codex. In another MCP client, add a\n   \
+             server with this command: \"{}\" mcp",
+            std::env::current_exe()?.display()
+        );
+    }
+    for client in &clients {
+        let name = client.name();
+        if !yes && !setup::agreed(&format!("   Add WhatsApp to {name}?"))? {
+            println!("   {name}: skipped. Run whatsapp-mcp setup again to add it.");
+            continue;
+        }
+        match client.add() {
+            Ok(true) => println!("   {name}: added. Close it completely and start it again."),
+            Ok(false) => println!("   {name}: already has a whatsapp server."),
+            Err(e) => println!("   {name}: could not be added: {e:#}"),
+        }
+    }
+    println!("\nDone. Try asking: which WhatsApp messages still need an answer from me?");
+    Ok(())
+}
+
+struct Control(BufReader<os::Stream>);
 
 impl Control {
     async fn ask(&mut self, method: &str) -> Result<Value> {

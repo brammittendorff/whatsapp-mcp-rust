@@ -3625,6 +3625,7 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "env_logger",
+ "getrandom 0.4.4",
  "jiff",
  "log",
  "object_store",
@@ -3639,6 +3640,7 @@ dependencies = [
  "utoipa",
  "utoipa-swagger-ui",
  "whatsapp-rust",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

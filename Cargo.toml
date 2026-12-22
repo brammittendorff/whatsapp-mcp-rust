@@ -13,11 +13,21 @@ publish = false
 name = "whatsapp-mcp"
 path = "src/main.rs"
 
+# Only of use on Windows, so it is not built unless asked for.
+[[bin]]
+name = "whatsapp-mcp-background"
+path = "src/background.rs"
+required-features = ["background-launcher"]
+
+[features]
+background-launcher = []
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"
 base64 = "0.23"
 env_logger = "0.11"
+getrandom = "0.4"
 jiff = "1"
 log = "0.4"
 object_store = { version = "0.14.3", default-features = false, features = ["aws"] }
@@ -30,6 +40,15 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-uti
 utoipa = "6"
 utoipa-swagger-ui = { version = "10", features = ["axum", "vendored"] }
 whatsapp-rust = "=0.9.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 rqrr = { version = "0.11.0", default-features = false }

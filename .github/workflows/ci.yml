@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows]
   pull_request:
   # The release workflow runs these same checks first.
   workflow_call:
@@ -53,3 +53,21 @@ jobs:
       - name: Lint the workflows
         # actionlint 1.7.12
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked --all-features
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo build --locked --all-features
+      - name: Build the installer
+        run: packaging/windows/build.ps1 -Version 0.0.0 -Binaries target/debug -Output dist
+      - name: Install, use, update and remove it
+        run: |
+          $version = (target/debug/whatsapp-mcp.exe --version).Split(' ')[1]
+          packaging/windows/test.ps1 -Installer dist/whatsapp-mcp-setup.exe -Version $version

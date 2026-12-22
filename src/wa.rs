@@ -56,6 +56,7 @@ pub struct WhatsApp {
     status: RwLock<Status>,
     client: RwLock<Option<Arc<Client>>>,
     pair_requested: Notify,
+    stop_requested: Notify,
     acks: Acks,
 }
 
@@ -111,6 +112,7 @@ impl WhatsApp {
             }),
             client: RwLock::new(None),
             pair_requested: Notify::new(),
+            stop_requested: Notify::new(),
             acks: Acks(watch::Sender::new(VecDeque::new())),
         })
     }
@@ -127,6 +129,18 @@ impl WhatsApp {
     pub fn request_pairing(&self) {
         if self.status().state == Link::Unpaired {
             self.pair_requested.notify_one();
+        }
+    }
+
+    /// Ends the service. Used on Windows, which has no signal for this.
+    pub fn request_stop(&self) {
+        self.stop_requested.notify_one();
+    }
+
+    async fn stopped(&self) {
+        tokio::select! {
+            _ = shutdown_signal() => {}
+            _ = self.stop_requested.notified() => {}
         }
     }
 
@@ -175,14 +189,14 @@ impl WhatsApp {
                     warn!("Connection ended; retrying in {wait} seconds");
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(wait)) => continue,
-                        _ = shutdown_signal() => return Ok(()),
+                        _ = self.stopped() => return Ok(()),
                     }
                 }
             }
             self.update(|s| s.state = Link::Unpaired);
             tokio::select! {
                 _ = self.pair_requested.notified() => {}
-                _ = shutdown_signal() => return Ok(()),
+                _ = self.stopped() => return Ok(()),
             }
         }
     }
@@ -231,7 +245,7 @@ impl WhatsApp {
                     },
                     Err(_) => break Ended::Lost,
                 },
-                _ = shutdown_signal() => break Ended::Shutdown,
+                _ = self.stopped() => break Ended::Shutdown,
                 _ = &mut handle => {
                     // A final "logged out" may still be waiting in the queue.
                     let mut last = Ended::Lost;

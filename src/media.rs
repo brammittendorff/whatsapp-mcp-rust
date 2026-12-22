@@ -10,6 +10,11 @@ use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::{ObjectStoreExt, path::Path as Key};
 
 const S3: &str = "s3://";
+const EXAMPLE: &str = if cfg!(windows) {
+    r"C:\Users\me\WhatsApp"
+} else {
+    "/home/me/WhatsApp"
+};
 
 /// The destination chosen in the settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +61,7 @@ impl FromStr for Target {
             });
         }
         if !Path::new(s).is_absolute() {
-            bail!("Use a full path such as /home/me/WhatsApp, s3://bucket/prefix, or default.");
+            bail!("Use a full path such as {EXAMPLE}, s3://bucket/prefix, or default.");
         }
         Ok(Self::Folder(s.into()))
     }
@@ -222,7 +227,7 @@ mod tests {
 
     #[test]
     fn destinations_are_read_and_written() {
-        for good in ["default", "/srv/whatsapp", "s3://bucket", "s3://bucket/a/b"] {
+        for good in ["default", EXAMPLE, "s3://bucket", "s3://bucket/a/b"] {
             assert_eq!(good.parse::<Target>().unwrap().to_string(), good);
         }
         let slash = "s3://bucket/a/".parse::<Target>().unwrap();
@@ -256,7 +261,7 @@ mod tests {
         let two = save(&target, dir.path(), "Ann-1", "b.jpg", vec![2])
             .await
             .unwrap();
-        assert_eq!(one, root.join("Ann-1/a.jpg").to_str().unwrap());
+        assert_eq!(Path::new(&one), root.join("Ann-1").join("a.jpg"));
         assert_eq!(load(&one).await.unwrap(), Some(vec![1]));
         remove(dir.path(), &one).await.unwrap();
         remove(dir.path(), &one).await.unwrap();

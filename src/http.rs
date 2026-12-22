@@ -1,7 +1,6 @@
 //! Optional HTTP API with a generated OpenAPI description.
 
-use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::Write;
 use std::path::Path as FilePath;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +20,7 @@ use utoipa::{IntoParams, Modify, OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::mcp::{parse_time, resolve};
+use crate::os;
 use crate::qr;
 use crate::settings::{self, Change, Settings};
 use crate::store::{self, MessageFilter};
@@ -78,16 +78,8 @@ fn token(path: &FilePath) -> Result<String> {
             return Ok(found.to_string());
         }
     }
-    let mut random = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(token.as_bytes())?;
+    let token = os::random_hex::<32>()?;
+    os::private_file(path)?.write_all(token.as_bytes())?;
     Ok(token)
 }
 
