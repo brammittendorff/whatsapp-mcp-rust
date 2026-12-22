@@ -40,9 +40,25 @@ docker exec -it whatsapp-mcp whatsapp-mcp pair
 claude mcp add --scope user whatsapp -- docker exec -i whatsapp-mcp whatsapp-mcp mcp
 ```
 
-### From source
+### With Cargo
 
-`cargo build --release` gives you `target/release/whatsapp-mcp`.
+Needs Rust 1.95 or newer and a C compiler:
+
+```sh
+cargo install --locked --git https://github.com/brammittendorff/whatsapp-mcp-rust
+```
+
+To run it as a service:
+
+```sh
+mkdir -p ~/.config/systemd/user
+curl -fsSL https://raw.githubusercontent.com/brammittendorff/whatsapp-mcp-rust/main/packaging/systemd/whatsapp-mcp.service \
+  | sed 's|/usr/bin/|%h/.cargo/bin/|; /^Also=/d' > ~/.config/systemd/user/whatsapp-mcp.service
+systemctl --user daemon-reload
+systemctl --user enable --now whatsapp-mcp
+```
+
+Then link your phone as above. Cargo does not update by itself: run the install command again and restart the service.
 
 ## Tools
 
