@@ -163,7 +163,7 @@ In Docker, add `-e WHATSAPP_MCP_HTTP=0.0.0.0:8787 -p 127.0.0.1:8787:8787` and re
 
 ## Releasing
 
-Change `version` in `Cargo.toml`, commit, and push a matching tag such as `v0.2.0`. GitHub Actions then runs the lint and tests, and builds the packages, the Docker image, the GitHub release and the apt repository. The apt repository is signed with the `GPG_PRIVATE_KEY` secret.
+[Create a release on GitHub](https://github.com/brammittendorff/whatsapp-mcp-rust/releases/new) with a new tag such as `0.2.0`. The version comes from that tag. GitHub Actions then runs the lint and tests, adds the packages to the release, and publishes the Docker image and the apt repository. The apt repository is signed with the `GPG_PRIVATE_KEY` secret.
 
 ## License
 

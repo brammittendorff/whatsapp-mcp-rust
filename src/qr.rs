@@ -55,16 +55,43 @@ pub fn png(code: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Reads a code back like a phone would; `dark` tells what a point shows.
+    fn scan(size: usize, dark: impl Fn(usize, usize) -> bool) -> String {
+        let shade = |x, y| if dark(x, y) { 0 } else { 255 };
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(size, size, shade);
+        image.detect_grids()[0].decode().unwrap().1
+    }
+
     #[test]
-    fn both_forms_are_drawn() {
-        let code = "2@".to_string() + &"x".repeat(230);
-        assert!(super::text(&code).unwrap().lines().count() > 20);
-        let drawn = super::terminal(&code).unwrap();
-        assert!(
-            drawn
-                .lines()
-                .all(|l| l.starts_with("\x1b[") && l.ends_with("\x1b[0m"))
-        );
-        assert!(super::png(&code).unwrap().starts_with(b"\x89PNG"));
+    fn a_phone_can_read_both_forms() {
+        let code = format!("2@{},abc+/=,1", "Xy9/".repeat(55));
+
+        let bytes = png(&code).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let size = reader.next_frame(&mut pixels).unwrap().width as usize;
+        assert_eq!(scan(size, |x, y| pixels[y * size + x] == 0), code);
+
+        // Black ink on a white background, two rows in each character.
+        let drawn = terminal(&code).unwrap();
+        let lines: Vec<Vec<char>> = drawn
+            .lines()
+            .map(|l| {
+                let ink = l.strip_prefix("\x1b[38;5;16;48;5;231m").unwrap();
+                ink.strip_suffix("\x1b[0m").unwrap().chars().collect()
+            })
+            .collect();
+        let ink = |x: usize, y: usize| match lines.get(y / 2).and_then(|l| l.get(x)) {
+            Some('█') => true,
+            Some('▀') => y.is_multiple_of(2),
+            Some('▄') => !y.is_multiple_of(2),
+            _ => false,
+        };
+        let size = lines[0].len();
+        assert_eq!(scan(size * 4, |x, y| ink(x / 4, y / 4)), code);
     }
 }
