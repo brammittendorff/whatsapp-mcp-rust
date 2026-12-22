@@ -231,7 +231,13 @@ pub fn history_chat(w: &Writer<'_>, c: &wa::Conversation, me: Option<&str>) -> R
     } else {
         w.contact(&chat, c.name.as_deref(), None)?;
     }
-    for entry in c.messages.iter().filter_map(|m| m.message.as_option()) {
+    // History comes newest first; store it in the order it was written.
+    for entry in c
+        .messages
+        .iter()
+        .rev()
+        .filter_map(|m| m.message.as_option())
+    {
         history_message(w, &chat, entry, me)?;
     }
     Ok(())

@@ -1,5 +1,6 @@
 //! The single WhatsApp connection owned by the background service.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -7,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 use log::{error, info, warn};
 use serde::Serialize;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use whatsapp_rust::download::{DownloadLimits, Downloadable};
 use whatsapp_rust::prelude::*;
 use whatsapp_rust::wacore::proto_helpers::{
@@ -21,6 +22,8 @@ use whatsapp_rust::{Jid, MessageId, MessageRef};
 use crate::ingest;
 use crate::store::{Message, Store, Writer, mentioned_numbers};
 
+/// How long to wait for WhatsApp to confirm something that was sent.
+const ACK_LIMIT: Duration = Duration::from_secs(20);
 const MAX_MEDIA_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -52,6 +55,37 @@ pub struct WhatsApp {
     status: RwLock<Status>,
     client: RwLock<Option<Arc<Client>>>,
     pair_requested: Notify,
+    acks: Acks,
+}
+
+/// WhatsApp's answers to what was sent: the message id, and an error code if
+/// it was refused.
+struct Acks(watch::Sender<VecDeque<(String, Option<String>)>>);
+
+impl Acks {
+    fn add(&self, id: &str, refused: Option<&str>) {
+        self.0.send_modify(|all| {
+            all.push_back((id.into(), refused.map(Into::into)));
+            if all.len() > 200 {
+                all.pop_front();
+            }
+        });
+    }
+
+    /// Waits for the answer; `None` when it takes too long.
+    async fn wait(&self, id: &str, limit: Duration) -> Option<Result<()>> {
+        let mut acks = self.0.subscribe();
+        let find = |all: &VecDeque<(String, Option<String>)>| all.iter().any(|a| a.0 == id);
+        let all = tokio::time::timeout(limit, acks.wait_for(find))
+            .await
+            .ok()?
+            .ok()?;
+        let refused = all.iter().find(|a| a.0 == id)?.1.as_ref();
+        Some(match refused {
+            Some(code) => Err(anyhow!("WhatsApp refused it (code {code}).")),
+            None => Ok(()),
+        })
+    }
 }
 
 /// Why one connection run ended.
@@ -76,6 +110,7 @@ impl WhatsApp {
             }),
             client: RwLock::new(None),
             pair_requested: Notify::new(),
+            acks: Acks(watch::Sender::new(VecDeque::new())),
         })
     }
 
@@ -290,6 +325,9 @@ impl WhatsApp {
                     s.history_sync_percent = chunk.progress().or(s.history_sync_percent)
                 });
             }
+            Event::ServerAck(ack) if ack.class.as_deref().is_none_or(|c| c == "message") => {
+                self.acks.add(&ack.id, ack.error.as_deref())
+            }
             Event::ContactUpdate(c) => self.write(|w| {
                 let jid = c.jid.to_non_ad_string();
                 let a = &c.action;
@@ -355,6 +393,10 @@ impl WhatsApp {
             .send_message(target, message.clone())
             .await
             .map_err(|e| anyhow!("WhatsApp did not accept the message: {e}"))?;
+        let answer = self.acks.wait(sent.message_id.as_str(), ACK_LIMIT).await;
+        if let Some(Err(refused)) = answer {
+            return Err(refused);
+        }
         let envelope = ingest::Envelope {
             chat: chat.to_string(),
             id: sent.message_id.to_string(),
@@ -363,7 +405,13 @@ impl WhatsApp {
             timestamp: jiff::Timestamp::now().as_second(),
         };
         self.write(|w| ingest::message(w, &envelope, &message));
-        self.store.number(chat, &envelope.id)
+        let n = self.store.number(chat, &envelope.id)?;
+        if answer.is_none() {
+            bail!(
+                "WhatsApp has not confirmed message #{n} yet. It may still arrive: check the phone before sending it again."
+            );
+        }
+        Ok(n)
     }
 
     pub async fn react(&self, n: i64, emoji: &str) -> Result<Message> {
@@ -373,10 +421,15 @@ impl WhatsApp {
         let id = MessageId::new(target.id.as_str()).map_err(|e| anyhow!("{e}"))?;
         let reference = MessageRef::new(&chat, id, sender.as_ref(), target.from_me)
             .map_err(|e| anyhow!("Cannot react to that message: {e}"))?;
-        self.client()?
+        let sent = self
+            .client()?
             .send_reaction(&reference, emoji)
             .await
             .map_err(|e| anyhow!("WhatsApp did not accept the reaction: {e}"))?;
+        self.acks
+            .wait(sent.message_id.as_str(), ACK_LIMIT)
+            .await
+            .context("WhatsApp has not confirmed the reaction.")??;
         if let Some(me) = self.status().account {
             let now = jiff::Timestamp::now().as_second();
             self.write(|w| w.reaction(&target.chat_jid, &target.id, &me, emoji, now));
@@ -573,5 +626,24 @@ mod tests {
     fn unknown_media_types_get_a_harmless_extension() {
         assert_eq!(extension("audio/ogg; codecs=opus"), "ogg");
         assert_eq!(extension("../../x"), "bin");
+    }
+
+    #[tokio::test]
+    async fn sends_wait_for_the_answer() {
+        let acks = Acks(watch::Sender::new(VecDeque::new()));
+        let short = Duration::from_millis(20);
+        assert!(acks.wait("a", short).await.is_none(), "no answer yet");
+        acks.add("other", None);
+        acks.add("a", None);
+        assert!(
+            acks.wait("a", short).await.unwrap().is_ok(),
+            "answer came first"
+        );
+        let later = async {
+            tokio::time::sleep(short).await;
+            acks.add("b", Some("421"));
+        };
+        let (answer, ()) = tokio::join!(acks.wait("b", Duration::from_secs(5)), later);
+        assert!(answer.unwrap().unwrap_err().to_string().contains("421"));
     }
 }
