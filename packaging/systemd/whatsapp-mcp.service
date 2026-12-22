@@ -1,0 +1,17 @@
+[Unit]
+Description=WhatsApp MCP service
+Documentation=https://github.com/brammittendorff/whatsapp-mcp-rust
+
+[Service]
+# Optional: lines such as WHATSAPP_MCP_HTTP=127.0.0.1:8787
+EnvironmentFile=-%E/whatsapp-mcp/env
+ExecStart=/usr/bin/whatsapp-mcp serve
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+Also=whatsapp-mcp-update.path

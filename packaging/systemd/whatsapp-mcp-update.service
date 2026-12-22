@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart WhatsApp MCP after a package update
+
+[Service]
+Type=oneshot
+# Let dpkg finish replacing the files first.
+ExecStartPre=/bin/sleep 5
+ExecStartPre=/usr/bin/systemctl --user daemon-reload
+ExecStart=/usr/bin/systemctl --user try-restart whatsapp-mcp.service

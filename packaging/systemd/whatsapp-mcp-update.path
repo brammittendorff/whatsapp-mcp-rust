@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for whatsapp-mcp package updates
+
+[Path]
+PathChanged=/usr/bin/whatsapp-mcp
+
+[Install]
+WantedBy=default.target

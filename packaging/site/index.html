@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>whatsapp-mcp-rust</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.6 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+pre { padding: 1rem; overflow-x: auto; border: 1px solid #8886; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>whatsapp-mcp-rust</h1>
+<p>WhatsApp for Claude and other MCP clients. One Rust program, with your messages stored on your own machine.</p>
+<h2>Debian and Ubuntu</h2>
+<pre>sudo curl -fsSL https://brammittendorff.github.io/whatsapp-mcp-rust/whatsapp-mcp-rust.gpg \
+  -o /usr/share/keyrings/whatsapp-mcp-rust.gpg
+echo "deb [signed-by=/usr/share/keyrings/whatsapp-mcp-rust.gpg] https://brammittendorff.github.io/whatsapp-mcp-rust/deb stable main" \
+  | sudo tee /etc/apt/sources.list.d/whatsapp-mcp-rust.list
+sudo apt update
+sudo apt install whatsapp-mcp-rust</pre>
+<h2>Link your phone</h2>
+<pre>systemctl --user enable --now whatsapp-mcp
+whatsapp-mcp pair
+claude mcp add --scope user whatsapp -- whatsapp-mcp mcp</pre>
+<p>Docker, the list of tools and the source are on <a href="https://github.com/brammittendorff/whatsapp-mcp-rust">GitHub</a>.</p>
+<p><small>Unofficial. Not affiliated with WhatsApp or Meta.</small></p>
+</body>
+</html>
