@@ -240,6 +240,7 @@ Start with `whatsapp-mcp status`.
 | Claude or Codex has no `whatsapp` server | [Add it](#set-it-up-for-yourself), then restart the client |
 | "is not one exact chat" when sending | Several names match. Use the full name or the phone number |
 | "WhatsApp has not confirmed message" | Check your phone before sending it again |
+| `apt` says the repository "doesn't support architecture 'i386'" | Harmless. Run the `echo "deb ..."` command from [Install](#install) again to hide it |
 | An old photo cannot be downloaded | WhatsApp has removed it from its servers |
 
 The log is in `journalctl --user -u whatsapp-mcp -n 50`. Check it for phone numbers before you share it.
@@ -275,7 +276,8 @@ Then remove "WhatsApp MCP" on your phone under Linked devices.
 
 ## Privacy and risks
 
-- Messages and session keys are stored **unencrypted** in the data folder, readable only by your user. Anyone who gets that folder can read your chats and act as your linked device.
+- Messages and session keys are stored **unencrypted** in the data folder, readable only by your user. Anyone who gets a copy can read your chats and act as your linked device. So use disk encryption, and keep `~/.local/share/whatsapp-mcp` out of cloud syncs and unencrypted backups.
+- Programs that run as your user can read your messages, just like you can. If you think someone got in, remove "WhatsApp MCP" on your phone under Linked devices.
 - Whatever a tool returns goes to the AI model behind your MCP client.
 - Messages are written by other people and can try to steer an AI model. Keep your client's approval step on for `send` and `react`.
 - View-once photos and status updates are not stored. The text of a message deleted for everyone is removed at once, and its downloaded file shortly after.
