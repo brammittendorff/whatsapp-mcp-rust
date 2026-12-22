@@ -20,6 +20,7 @@ use whatsapp_rust::waproto::{codec, whatsapp as wa};
 use whatsapp_rust::{Jid, MessageId, MessageRef};
 
 use crate::ingest;
+use crate::media::{self, Target};
 use crate::store::{Message, Store, Writer, mentioned_numbers};
 
 /// How long to wait for WhatsApp to confirm something that was sent.
@@ -437,59 +438,104 @@ impl WhatsApp {
         Ok(target)
     }
 
-    /// Returns the path and MIME type of an attachment, downloading it if needed.
-    pub async fn download(&self, n: i64) -> Result<(PathBuf, String)> {
-        let known = self.store.get(n)?.media;
-        let message = self.stored(n)?;
-        let (media, mime) =
-            attachment(&message).with_context(|| format!("Message #{n} has no attachment."))?;
-        let dir = self.dir.join("media");
-        if let Some(path) = known.map(|file| dir.join(file)).filter(|p| p.exists()) {
-            return Ok((path, mime));
-        }
-        let limits = DownloadLimits::new(MAX_MEDIA_BYTES, MAX_MEDIA_BYTES);
-        let bytes = self.client()?.download(media, limits).await.map_err(|e| {
-            anyhow!("Could not download it (old media may be gone from WhatsApp's servers): {e}")
-        })?;
-        tokio::fs::create_dir_all(&dir).await?;
-        let file = format!("{n}.{}", extension(&mime));
-        let path = dir.join(&file);
-        tokio::fs::write(&path, bytes).await?;
-        self.write(|w| w.media(n, &file));
-        Ok((path, mime))
+    fn media_dir(&self) -> PathBuf {
+        self.dir.join("media")
     }
 
-    /// Forgets old messages and removes media that belongs to no message.
-    pub fn clean_up(&self) -> Result<()> {
-        let gone = self.store.forget()?;
-        if gone > 0 {
-            info!("Forgot {gone} old messages");
+    /// Checks a new media destination by writing to it.
+    pub async fn check_target(&self, target: &Target) -> Result<()> {
+        media::check(target, &self.media_dir()).await
+    }
+
+    /// Returns a local path and the MIME type of an attachment, downloading
+    /// and saving it if that has not been done.
+    pub async fn download(&self, n: i64) -> Result<(PathBuf, String)> {
+        let message = self.store.get(n)?;
+        let content = self.stored(n)?;
+        let (attached, mime) =
+            attachment(&content).with_context(|| format!("Message #{n} has no attachment."))?;
+        // Files in S3 are copied here for a moment to be read.
+        let copy = self
+            .dir
+            .join("cache")
+            .join(format!("{n}.{}", extension(&mime)));
+        if let Some(location) = &message.media {
+            match media::local(&self.media_dir(), location) {
+                Some(path) if path.exists() => return Ok((path, mime)),
+                Some(_) => {}
+                None if copy.exists() => return Ok((copy, mime)),
+                None => {
+                    if let Some(bytes) = media::load(location).await? {
+                        return Ok((cache(copy, &bytes).await?, mime));
+                    }
+                }
+            }
         }
-        let files = match std::fs::read_dir(self.dir.join("media")) {
-            Ok(files) => files,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.into()),
+        let limits = DownloadLimits::new(MAX_MEDIA_BYTES, MAX_MEDIA_BYTES);
+        let bytes = self
+            .client()?
+            .download(attached, limits)
+            .await
+            .map_err(|e| {
+                warn!("Download of message #{n} failed: {e}");
+                anyhow!("Could not download it. WhatsApp may no longer have this file.")
+            })?;
+        let time = jiff::Timestamp::from_second(message.timestamp)?
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%Y-%m-%d_%H%M");
+        let name = format!("{time}_{n}.{}", extension(&mime));
+        let folder = self.store.folder(&message.chat_jid, &message.chat_name)?;
+        let target = self.store.media_to()?;
+        let remote = matches!(target, Target::S3 { .. });
+        let kept = if remote { bytes.clone() } else { Vec::new() };
+        let location = media::save(&target, &self.media_dir(), &folder, &name, bytes).await?;
+        self.write(|w| w.media(n, &location));
+        if remote {
+            return Ok((cache(copy, &kept).await?, mime));
+        }
+        Ok((location.into(), mime))
+    }
+
+    /// Forgets old messages every hour, and removes the files of messages
+    /// that are gone soon after.
+    pub async fn keep_clean(self: Arc<Self>) {
+        let mut changes = self.store.changes();
+        let mut forgot: Option<tokio::time::Instant> = None;
+        loop {
+            changes.borrow_and_update();
+            if forgot.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)) {
+                forgot = Some(tokio::time::Instant::now());
+                match tokio::task::block_in_place(|| self.store.forget()) {
+                    Ok(0) => {}
+                    Ok(gone) => info!("Forgot {gone} old messages"),
+                    Err(e) => error!("Could not forget old messages: {e:#}"),
+                }
+            }
+            if let Err(e) = self.empty_trash().await {
+                warn!("Could not remove media, will try again: {e:#}");
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(300), changes.changed()).await;
+        }
+    }
+
+    async fn empty_trash(&self) -> Result<()> {
+        while let Some(location) = self.store.next_trash()? {
+            media::remove(&self.media_dir(), &location)
+                .await
+                .with_context(|| location.clone())?;
+            self.store.trash_removed(&location)?;
+        }
+        let Ok(mut copies) = tokio::fs::read_dir(self.dir.join("cache")).await else {
+            return Ok(());
         };
-        for file in files {
-            let path = file?.path();
-            let number = path.file_stem().and_then(|n| n.to_str()?.parse().ok());
-            if let Some(n) = number
-                && !self.store.owns_media(n)?
-            {
-                std::fs::remove_file(&path)?;
+        while let Some(copy) = copies.next_entry().await? {
+            let age = copy.metadata().await?.modified()?.elapsed();
+            if age.is_ok_and(|a| a > Duration::from_secs(600)) {
+                tokio::fs::remove_file(copy.path()).await?;
             }
         }
         Ok(())
-    }
-
-    /// Cleans up every hour.
-    pub async fn keep_clean(self: Arc<Self>) {
-        loop {
-            if let Err(e) = tokio::task::block_in_place(|| self.clean_up()) {
-                error!("Could not clean up: {e:#}");
-            }
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-        }
     }
 
     /// Downloads the images and videos that the settings ask for.
@@ -512,6 +558,11 @@ impl WhatsApp {
                         break;
                     }
                     warn!("Media of message #{n} was not stored: {e:#}");
+                    // A full disk or unreachable bucket may recover: keep trying.
+                    if e.is::<media::NotSaved>() {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        break;
+                    }
                     if let Err(e) = self.store.fetch_failed(n) {
                         error!("Could not note the failed download: {e:#}");
                         break;
@@ -549,6 +600,14 @@ impl WhatsApp {
             .with_context(|| format!("The content of message #{n} is not stored."))?;
         codec::message_decode(&bytes).map_err(|e| anyhow!("Stored message is unreadable: {e}"))
     }
+}
+
+async fn cache(path: PathBuf, bytes: &[u8]) -> Result<PathBuf> {
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    tokio::fs::write(&path, bytes).await?;
+    Ok(path)
 }
 
 fn parse(jid: &str) -> Result<Jid> {

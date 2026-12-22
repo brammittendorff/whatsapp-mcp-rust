@@ -118,7 +118,11 @@ async fn handle(app: &Arc<WhatsApp>, request: Value) -> Option<Value> {
                 Value::Null => Ok(settings::Change::default()),
                 given => args(given.clone()),
             };
-            match change.and_then(|c| settings::change(app, c)) {
+            let result = match change {
+                Ok(change) => settings::change(app, change).await,
+                Err(e) => Err(e),
+            };
+            match result {
                 Ok(now) => json!(now),
                 Err(e) => return Some(failure(id, -32602, &format!("{e:#}"))),
             }

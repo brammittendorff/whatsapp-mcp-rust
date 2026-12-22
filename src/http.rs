@@ -502,9 +502,7 @@ async fn get_settings(State(app): App) -> Reply<Settings> {
 #[utoipa::path(patch, path = "/settings", request_body = Change, responses(
     (status = 200, body = Settings), (status = 400, body = Problem)))]
 async fn change_settings(State(app): App, Json(c): Json<Change>) -> Reply<Settings> {
-    Ok(Json(tokio::task::block_in_place(|| {
-        settings::change(&app, c)
-    })?))
+    Ok(Json(settings::change(&app, c).await?))
 }
 
 #[cfg(test)]

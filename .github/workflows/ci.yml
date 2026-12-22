@@ -26,6 +26,19 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked
+      - name: Test S3 storage
+        env:
+          TEST_S3: s3://photos/whatsapp
+          AWS_ACCESS_KEY_ID: testuser
+          AWS_SECRET_ACCESS_KEY: testpassword
+          AWS_REGION: us-east-1
+          AWS_ENDPOINT_URL: http://127.0.0.1:9000
+        run: |
+          docker run -d -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" \
+            -e MINIO_ROOT_PASSWORD="$AWS_SECRET_ACCESS_KEY" --entrypoint sh pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372 \
+            -c 'mkdir -p /data/photos && minio server /data'
+          curl -sf --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:9000/minio/health/live
+          cargo test --locked -- --ignored
 
   lint:
     runs-on: ubuntu-24.04

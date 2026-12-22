@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::mcp::resolve;
+use crate::media::Target;
 use crate::store::{AutoMedia, Keep};
 use crate::wa::WhatsApp;
 
@@ -21,6 +22,9 @@ pub struct Settings {
     pub keep: String,
     /// Which images and videos are stored automatically.
     pub media: AutoMedia,
+    /// Where media is saved, with a subfolder per person or group: `default`,
+    /// a folder, or `s3://bucket/prefix`.
+    pub media_to: String,
     /// The groups and people used when `media` is `selected`.
     pub media_chats: Vec<Chat>,
 }
@@ -34,6 +38,10 @@ pub struct Change {
     #[schema(example = "1 month")]
     pub keep: Option<String>,
     pub media: Option<AutoMedia>,
+    /// `default`, a full path, or `s3://bucket/prefix`. Files that were saved
+    /// before stay where they are.
+    #[schema(example = "/home/me/WhatsApp")]
+    pub media_to: Option<String>,
     /// Exact names, phone numbers or addresses. Replaces the current list.
     #[schema(example = json!(["Family", "+31612345678"]))]
     pub media_chats: Option<Vec<String>>,
@@ -43,6 +51,7 @@ pub fn get(app: &WhatsApp) -> Result<Settings> {
     Ok(Settings {
         keep: app.store.keep()?.to_string(),
         media: app.store.auto_media()?,
+        media_to: app.store.media_to()?.to_string(),
         media_chats: app
             .store
             .media_chats()?
@@ -52,7 +61,7 @@ pub fn get(app: &WhatsApp) -> Result<Settings> {
     })
 }
 
-pub fn change(app: &WhatsApp, change: Change) -> Result<Settings> {
+pub async fn change(app: &WhatsApp, change: Change) -> Result<Settings> {
     // Check everything first, so that a mistake changes nothing.
     let keep = change.keep.map(|k| k.parse::<Keep>()).transpose()?;
     let chats = change
@@ -71,7 +80,14 @@ pub fn change(app: &WhatsApp, change: Change) -> Result<Settings> {
     {
         bail!("Choose at least one group or person in media_chats.");
     }
+    let target = change.media_to.map(|t| t.parse::<Target>()).transpose()?;
+    if let Some(target) = &target {
+        app.check_target(target).await?;
+    }
     app.store.batch(|w| {
+        if let Some(target) = &target {
+            w.set_media_to(target)?;
+        }
         if let Some(keep) = &keep {
             w.set_keep(keep)?;
         }
@@ -84,7 +100,7 @@ pub fn change(app: &WhatsApp, change: Change) -> Result<Settings> {
         Ok(())
     })?;
     if keep.is_some() {
-        app.clean_up()?;
+        app.store.forget()?;
     }
     get(app)
 }

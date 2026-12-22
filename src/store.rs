@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use utoipa::ToSchema;
 
+use crate::media::{Target, chat_folder};
+
 const SCHEMA: &str = "
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
@@ -62,6 +64,7 @@ CREATE INDEX IF NOT EXISTS messages_by_seq ON messages (seq);
 CREATE INDEX IF NOT EXISTS messages_to_fetch ON messages (n) WHERE fetch > 0;
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media_chats (jid TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS media_trash (location TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS counter (seq INTEGER NOT NULL);
 INSERT INTO counter SELECT 0 WHERE NOT EXISTS (SELECT 1 FROM counter);
 -- Every visible change moves a message to the end of the feed.
@@ -73,6 +76,15 @@ CREATE TRIGGER IF NOT EXISTS message_changed
 AFTER UPDATE OF chat_jid, text, deleted, media ON messages BEGIN
     UPDATE counter SET seq = seq + 1;
     UPDATE messages SET seq = (SELECT seq FROM counter) WHERE n = NEW.n;
+END;
+-- Files are removed after their message; the trash survives a restart.
+CREATE TRIGGER IF NOT EXISTS media_forgotten
+AFTER DELETE ON messages WHEN OLD.media IS NOT NULL BEGIN
+    INSERT OR IGNORE INTO media_trash VALUES (OLD.media);
+END;
+CREATE TRIGGER IF NOT EXISTS media_replaced
+AFTER UPDATE OF media ON messages WHEN OLD.media IS NOT NULL AND OLD.media IS NOT NEW.media BEGIN
+    INSERT OR IGNORE INTO media_trash VALUES (OLD.media);
 END;
 CREATE TRIGGER IF NOT EXISTS reaction_insert AFTER INSERT ON reactions BEGIN
     UPDATE counter SET seq = seq + 1;
@@ -198,7 +210,7 @@ pub struct Message {
     pub n: i64,
     /// Position in the feed; goes up with every change.
     pub seq: i64,
-    /// Name of the downloaded file in the media folder.
+    /// Where the downloaded file is: a path or an `s3://` address.
     pub media: Option<String>,
     pub id: String,
     pub chat_jid: String,
@@ -256,6 +268,13 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        // Added in 0.2; later than the chats table itself.
+        let known = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chats') WHERE name = 'folder'")?
+            .exists([])?;
+        if !known {
+            conn.execute("ALTER TABLE chats ADD COLUMN folder TEXT", [])?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             changed: watch::Sender::new(()),
@@ -332,15 +351,43 @@ impl Store {
         tx.commit()?;
         // The write-ahead log would otherwise still hold the old content.
         conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        self.changed.send_replace(());
         Ok(gone)
     }
 
-    /// Whether a downloaded file still belongs to a stored message.
-    pub fn owns_media(&self, n: i64) -> Result<bool> {
+    pub fn media_to(&self) -> Result<Target> {
+        Writer(&self.conn())
+            .setting("media_to")?
+            .map_or(Ok(Target::Default), |v| v.parse())
+    }
+
+    /// The media folder of a chat. It keeps its first name when the chat is
+    /// renamed, so that files stay together.
+    pub fn folder(&self, chat: &str, name: &str) -> Result<String> {
+        let conn = self.conn();
+        conn.execute(
+            "UPDATE chats SET folder = ?2 WHERE jid = ?1 AND folder IS NULL",
+            [chat, &chat_folder(name, chat)],
+        )?;
+        Ok(
+            conn.query_row("SELECT folder FROM chats WHERE jid = ?1", [chat], |r| {
+                r.get(0)
+            })?,
+        )
+    }
+
+    /// A file whose message is gone.
+    pub fn next_trash(&self) -> Result<Option<String>> {
         Ok(self
             .conn()
-            .prepare_cached("SELECT 1 FROM messages WHERE n = ?1 AND deleted = 0")?
-            .exists([n])?)
+            .query_row("SELECT location FROM media_trash LIMIT 1", [], |r| r.get(0))
+            .optional()?)
+    }
+
+    pub fn trash_removed(&self, location: &str) -> Result<()> {
+        self.conn()
+            .execute("DELETE FROM media_trash WHERE location = ?1", [location])?;
+        Ok(())
     }
 
     /// The next image or video to download automatically.
@@ -717,11 +764,21 @@ impl Writer<'_> {
         })
     }
 
-    pub fn media(&self, n: i64, file: &str) -> Result<()> {
-        self.0.execute(
+    pub fn set_media_to(&self, target: &Target) -> Result<()> {
+        self.set("media_to", &target.to_string())
+    }
+
+    /// Remembers where a file was saved. If its message was deleted in the
+    /// meantime, the file goes straight to the trash.
+    pub fn media(&self, n: i64, location: &str) -> Result<()> {
+        let kept = self.0.execute(
             "UPDATE messages SET media = ?2, fetch = 0 WHERE n = ?1 AND deleted = 0",
-            params![n, file],
+            params![n, location],
         )?;
+        if kept == 0 {
+            self.0
+                .execute("INSERT OR IGNORE INTO media_trash VALUES (?1)", [location])?;
+        }
         Ok(())
     }
 
@@ -1248,5 +1305,51 @@ mod tests {
         assert!(s.next_fetch().unwrap().is_some());
         s.batch(|w| w.set_auto_media(AutoMedia::Off)).unwrap();
         assert!(s.next_fetch().unwrap().is_none(), "switching off cancels");
+    }
+
+    #[test]
+    fn files_of_forgotten_messages_go_to_the_trash() {
+        let (_d, s) = store();
+        s.batch(|w| {
+            for id in ["1", "2", "3"] {
+                w.message(&msg(ANN, id, ANN, 10, "x"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let n = |id: &str| s.find(ANN, id).n;
+        let (one, two, three) = (n("1"), n("2"), n("3"));
+        s.batch(|w| {
+            w.media(one, "/a/1.jpg")?;
+            w.media(two, "s3://b/2.jpg")?;
+            w.revoke(ANN, "3", Some(ANN), false)?;
+            // Finished downloading just after the message was deleted.
+            w.media(three, "/a/3.jpg")
+        })
+        .unwrap();
+        let empty = || {
+            let mut all = Vec::new();
+            while let Some(location) = s.next_trash().unwrap() {
+                s.trash_removed(&location).unwrap();
+                all.push(location);
+            }
+            all
+        };
+        assert_eq!(empty(), ["/a/3.jpg"]);
+        s.batch(|w| w.revoke(ANN, "1", Some(ANN), false).map(drop))
+            .unwrap();
+        assert_eq!(empty(), ["/a/1.jpg"]);
+        s.batch(|w| w.set_keep(&Keep::default())).unwrap();
+        s.forget().unwrap();
+        assert_eq!(empty(), ["s3://b/2.jpg"]);
+    }
+
+    #[test]
+    fn a_chat_keeps_its_folder_when_renamed() {
+        let (_d, s) = store();
+        s.batch(|w| w.chat(GROUP, Some("Trip"))).unwrap();
+        let first = s.folder(GROUP, "Trip").unwrap();
+        assert_eq!(first, "Trip-120363000000000001");
+        assert_eq!(s.folder(GROUP, "Holiday").unwrap(), first);
     }
 }

@@ -4,6 +4,7 @@
 mod http;
 mod ingest;
 mod mcp;
+mod media;
 mod qr;
 mod settings;
 mod store;
@@ -38,12 +39,16 @@ Settings:
   config media all|off         Store every image and video, or none (default off)
   config media add NAME...     Store them only for these groups or people
   config media remove NAME...
+  config media to FOLDER       Save them in this folder, with a subfolder per
+                               person or group; or s3://bucket/prefix, or default
 
 Environment:
   WHATSAPP_MCP_DIR          Data folder (default ~/.local/share/whatsapp-mcp)
   WHATSAPP_MCP_DEVICE_NAME  Name shown under Linked devices (default WhatsApp MCP)
   WHATSAPP_MCP_HTTP         Address for the HTTP API, such as 127.0.0.1:8787
                             (default off)
+  AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL
+                            Access to S3, when media is saved there
   RUST_LOG                  Log level (default info)
 ";
 
@@ -275,6 +280,14 @@ async fn config(words: Vec<String>) -> Result<()> {
         [] => json!({}),
         ["keep", ref period @ ..] if !period.is_empty() => json!({"keep": period.join(" ")}),
         ["media", mode @ ("all" | "off")] => json!({"media": mode}),
+        ["media", "to", place] => {
+            let place = if place == "default" || place.starts_with("s3://") {
+                place.to_string()
+            } else {
+                std::path::absolute(place)?.display().to_string()
+            };
+            json!({"media_to": place})
+        }
         ["media", action @ ("add" | "remove"), ref names @ ..] if !names.is_empty() => {
             let now = control.ask("whatsapp/settings").await?;
             let mut chats = Vec::new();
@@ -303,6 +316,10 @@ async fn config(words: Vec<String>) -> Result<()> {
     let s = control.send("whatsapp/settings", change).await?;
     println!("Keep messages:      {}", s["keep"].as_str().unwrap_or("?"));
     println!("Store images/video: {}", s["media"].as_str().unwrap_or("?"));
+    println!(
+        "Save media to:      {}",
+        s["media_to"].as_str().unwrap_or("?")
+    );
     for chat in s["media_chats"].as_array().into_iter().flatten() {
         println!(
             "  {} <{}>",

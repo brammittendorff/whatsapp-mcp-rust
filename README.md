@@ -112,12 +112,43 @@ whatsapp-mcp config media all                # store every image and video; defa
 whatsapp-mcp config media add "Family" "Ann" # only for these groups and people
 whatsapp-mcp config media remove "Ann"
 whatsapp-mcp config media off
+whatsapp-mcp config media to ~/WhatsApp      # where to save them; default is the data folder
 ```
 
 - A shorter period deletes older messages and their files **immediately**. A longer one does not bring them back: WhatsApp only sends history when you link. To keep more than a month of history, set this **before** `pair`.
 - Names of chats and contacts are kept, so that you can still send to them.
 - Automatic storage applies to messages that arrive after you turn it on, up to 100 MB per file. Choosing a person covers your direct chat with them, not what they post in groups.
 - Other attachments are downloaded when you ask for them.
+
+### Where media is saved
+
+Every person and group gets a subfolder, with the date, time and message number in the file name:
+
+```
+WhatsApp/
+  Family-120363000000000001/2026-12-22_1855_8512.jpg
+  Ann-31600000001/2026-12-22_1902_8513.mp4
+```
+
+You can use an S3 bucket instead of a folder, on AWS or a compatible service such as MinIO or Cloudflare R2. Put the access keys in `~/.config/whatsapp-mcp/env`:
+
+```sh
+mkdir -p ~/.config/whatsapp-mcp && touch ~/.config/whatsapp-mcp/env && chmod 600 ~/.config/whatsapp-mcp/env
+cat >> ~/.config/whatsapp-mcp/env <<'EOF'
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=eu-central-1
+# Only for services other than AWS:
+# AWS_ENDPOINT_URL=https://...
+EOF
+systemctl --user restart whatsapp-mcp
+whatsapp-mcp config media to s3://my-bucket/whatsapp
+```
+
+- The destination is tested before it is saved, so a typo or missing permission shows up immediately.
+- **Files are deleted together with their message**, in your own folder and in S3 too. To keep them, use `whatsapp-mcp config keep forever`, or copy them somewhere else.
+- Files that were saved before you change the destination stay where they are.
+- If the disk is full or the bucket cannot be reached, automatic storage keeps trying.
 
 ## HTTP API
 
@@ -169,6 +200,7 @@ In Docker, add `-e WHATSAPP_MCP_HTTP=0.0.0.0:8787 -p 127.0.0.1:8787:8787` and re
 | `WHATSAPP_MCP_DIR` | `~/.local/share/whatsapp-mcp` |
 | `WHATSAPP_MCP_DEVICE_NAME` | `WhatsApp MCP`, the name under Linked devices |
 | `WHATSAPP_MCP_HTTP` | off; address for the HTTP API |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `AWS_ENDPOINT_URL` | Access to S3, when media is saved there |
 | `RUST_LOG` | `warn,whatsapp_mcp=info` |
 
 ## Privacy and risks
@@ -176,7 +208,7 @@ In Docker, add `-e WHATSAPP_MCP_HTTP=0.0.0.0:8787 -p 127.0.0.1:8787:8787` and re
 - Messages and session keys are stored **unencrypted** in the data folder, readable only by your user. Anyone who gets that folder can read your chats and act as your linked device.
 - Whatever a tool returns goes to the AI model behind your MCP client.
 - Messages are written by other people and can try to steer an AI model. Keep your client's approval step on for `send` and `react`.
-- View-once photos and status updates are not stored. The text of a message deleted for everyone is removed at once, and its downloaded file within the hour.
+- View-once photos and status updates are not stored. The text of a message deleted for everyone is removed at once, and its downloaded file shortly after.
 - WhatsApp decides how much history a newly linked device receives.
 - This is unofficial and not affiliated with WhatsApp or Meta. Using it may go against their terms and could get an account restricted.
 
