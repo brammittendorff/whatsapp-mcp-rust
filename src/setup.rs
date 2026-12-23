@@ -105,8 +105,35 @@ fn is_ours(command: &str) -> bool {
     name.strip_suffix(".exe").unwrap_or(name) == "whatsapp-mcp"
 }
 
-/// The settings with our server added or repaired, or `None` when there is one already.
-fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
+/// What a desktop app has to run. On some managed Windows computers these apps
+/// cannot start our program themselves, while it works through cmd.exe.
+fn desktop_command(us: &str) -> (String, Vec<&str>) {
+    if cfg!(windows) {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        (
+            format!(r"{windows}\System32\cmd.exe"),
+            vec!["/c", us, "mcp"],
+        )
+    } else {
+        (us.into(), vec!["mcp"])
+    }
+}
+
+/// Whether an existing server has to be replaced by this command.
+fn needs_repair(now: &str, now_args: &[&str], command: &str, args: &[&str]) -> bool {
+    let through_cmd = now.to_lowercase().trim_end_matches(".exe").ends_with("cmd")
+        && now_args.iter().any(|arg| is_ours(arg));
+    (is_ours(now) || through_cmd) && (now != command || now_args != args)
+}
+
+/// The settings with our server added or repaired, or `None` when there is one
+/// already.
+fn with_server(settings: &str, us: &str) -> Result<Option<String>> {
+    let (command, args) = desktop_command(us);
+    with_json_command(settings, &command, &args)
+}
+
+fn with_json_command(settings: &str, command: &str, args: &[&str]) -> Result<Option<String>> {
     let settings = settings.trim_start_matches('\u{feff}').trim();
     let mut all: Value = match settings {
         "" => json!({}),
@@ -120,33 +147,30 @@ fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
         .as_object_mut()
         .context("the settings file has an unexpected layout")?;
     if let Some(server) = servers.get_mut("whatsapp") {
-        let args = json!(["mcp"]);
-        let now = server["command"].as_str().unwrap_or_default();
-        if !is_ours(now) || (now == command && server["args"] == args) {
+        let server = server
+            .as_object_mut()
+            .context("the settings file has an unexpected layout")?;
+        let now = server.get("command").and_then(Value::as_str).unwrap_or("");
+        let now_args: Vec<&str> = server
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if !needs_repair(now, &now_args, command, args) {
             return Ok(None);
         }
-        server["command"] = command.into();
-        server["args"] = args;
+        server.insert("command".into(), json!(command));
+        server.insert("args".into(), json!(args));
     } else {
-        servers.insert(
-            "whatsapp".into(),
-            json!({"command": command, "args": ["mcp"]}),
-        );
+        servers.insert("whatsapp".into(), json!({"command": command, "args": args}));
     }
     Ok(Some(serde_json::to_string_pretty(&all)? + "\n"))
 }
 
 /// The same for the TOML settings of ChatGPT and Codex. Comments are kept.
 fn with_toml_server(settings: &str, us: &str) -> Result<Option<String>> {
-    if cfg!(windows) {
-        // On some computers ChatGPT cannot start our program itself, while the
-        // same command works through cmd.exe.
-        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let cmd = format!(r"{windows}\System32\cmd.exe");
-        with_toml_command(settings, &cmd, &["/c", us, "mcp"])
-    } else {
-        with_toml_command(settings, us, &["mcp"])
-    }
+    let (command, args) = desktop_command(us);
+    with_toml_command(settings, &command, &args)
 }
 
 fn with_toml_command(settings: &str, command: &str, args: &[&str]) -> Result<Option<String>> {
@@ -172,9 +196,7 @@ fn with_toml_command(settings: &str, command: &str, args: &[&str]) -> Result<Opt
             .and_then(Item::as_array)
             .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
             .unwrap_or_default();
-        let through_cmd = now.to_lowercase().trim_end_matches(".exe").ends_with("cmd")
-            && now_args.iter().any(|arg| is_ours(arg));
-        if !(is_ours(now) || through_cmd) || (now == command && now_args == args) {
+        if !needs_repair(now, &now_args, command, args) {
             return Ok(None);
         }
         server.insert("command", value(command));
@@ -267,7 +289,7 @@ mod tests {
     fn the_server_is_added_once_and_the_rest_is_kept() {
         let before =
             "\u{feff}{\"theme\": \"dark\", \"mcpServers\": {\"other\": {\"command\": \"x\"}}}";
-        let after = with_server(before, r"C:\a b\whatsapp-mcp.exe")
+        let after = with_json_command(before, r"C:\a b\whatsapp-mcp.exe", &["mcp"])
             .unwrap()
             .unwrap();
         let v: Value = serde_json::from_str(&after).unwrap();
@@ -279,13 +301,16 @@ mod tests {
         );
         assert_eq!(v["mcpServers"]["whatsapp"]["args"], json!(["mcp"]));
         assert!(
-            with_server(&after, r"C:\a b\whatsapp-mcp.exe")
+            with_json_command(&after, r"C:\a b\whatsapp-mcp.exe", &["mcp"])
                 .unwrap()
                 .is_none()
         );
-        assert!(with_server("", "y").unwrap().is_some());
+        assert!(with_json_command("", "y", &["mcp"]).unwrap().is_some());
         for broken in ["{", "[]", "{\"mcpServers\": 1}"] {
-            assert!(with_server(broken, "y").is_err(), "{broken}");
+            assert!(
+                with_json_command(broken, "y", &["mcp"]).is_err(),
+                "{broken}"
+            );
         }
     }
 
@@ -341,11 +366,13 @@ mod tests {
             r#""C:\old\whatsapp-mcp.exe" mcp"#,
         ] {
             let json = json!({"mcpServers": {"whatsapp": {"command": wrong, "env": {"A": "b"}}}});
-            let after = with_server(&json.to_string(), us).unwrap().unwrap();
+            let after = with_json_command(&json.to_string(), us, &["mcp"])
+                .unwrap()
+                .unwrap();
             let v: Value = serde_json::from_str(&after).unwrap();
             let expected = json!({"command": us, "args": ["mcp"], "env": {"A": "b"}});
             assert_eq!(v["mcpServers"]["whatsapp"], expected);
-            assert!(with_server(&after, us).unwrap().is_none());
+            assert!(with_json_command(&after, us, &["mcp"]).unwrap().is_none());
 
             let toml = format!("[mcp_servers.whatsapp]\ncommand = '{wrong}'\nenabled = true\n");
             let after = with_toml_command(&toml, us, &["mcp"]).unwrap().unwrap();
@@ -358,7 +385,10 @@ mod tests {
         }
         for other in ["docker", "/opt/whatsapp-mcp/bridge", "uv"] {
             let json = json!({"mcpServers": {"whatsapp": {"command": other}}}).to_string();
-            assert!(with_server(&json, us).unwrap().is_none(), "{other}");
+            assert!(
+                with_json_command(&json, us, &["mcp"]).unwrap().is_none(),
+                "{other}"
+            );
             let toml = format!("[mcp_servers.whatsapp]\ncommand = \"{other}\"\n");
             assert!(
                 with_toml_command(&toml, us, &["mcp"]).unwrap().is_none(),
@@ -368,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn chatgpt_on_windows_starts_us_through_cmd() {
+    fn windows_apps_start_us_through_cmd() {
         let us = r"C:\Users\A B\whatsapp-mcp.exe";
         let cmd = r"C:\Windows\System32\cmd.exe";
         let args = ["/c", us, "mcp"];
@@ -384,6 +414,14 @@ mod tests {
             assert_eq!(server["command"].as_str(), Some(cmd));
             assert_eq!(server["args"][1].as_str(), Some(us));
             assert!(with_toml_command(&after, cmd, &args).unwrap().is_none());
+        }
+        let direct = with_json_command("", us, &["mcp"]).unwrap().unwrap();
+        for before in ["", &direct] {
+            let after = with_json_command(before, cmd, &args).unwrap().unwrap();
+            let v: Value = serde_json::from_str(&after).unwrap();
+            let expected = json!({"command": cmd, "args": args});
+            assert_eq!(v["mcpServers"]["whatsapp"], expected);
+            assert!(with_json_command(&after, cmd, &args).unwrap().is_none());
         }
         let other = "[mcp_servers.whatsapp]\ncommand = \"cmd\"\nargs = [\"/c\", \"npx\"]\n";
         assert!(with_toml_command(other, cmd, &args).unwrap().is_none());
