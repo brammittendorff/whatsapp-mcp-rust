@@ -73,7 +73,12 @@ For other clients, add a stdio server with the command `whatsapp-mcp` and the ar
 
 #### ChatGPT
 
-The ChatGPT **desktop app** shares its MCP settings with Codex, in `~/.codex/config.toml`, and `whatsapp-mcp setup` adds WhatsApp there. If setup does not find ChatGPT, open the app once and run it again. Or add it in the app, under **Settings > MCP servers > Add server**: choose STDIO, with the command `whatsapp-mcp` and the argument `mcp`. Then restart the app.
+The ChatGPT **desktop app** shares its MCP settings with Codex, in `~/.codex/config.toml`, and `whatsapp-mcp setup` adds WhatsApp there. If setup does not find ChatGPT, open the app once and run it again. Or add it in the app, under **Settings > MCP servers > Add server**: choose STDIO and fill in the command and each argument separately. Then restart the app.
+
+| | Command | Arguments |
+|---|---|---|
+| Linux | `/usr/bin/whatsapp-mcp` | `mcp` |
+| Windows | `C:\Windows\System32\cmd.exe` | `/c`, `C:\Users\YOU\AppData\Local\Programs\whatsapp-mcp\whatsapp-mcp.exe`, `mcp` |
 
 The ChatGPT website does not read these settings, because the server only runs on your own computer.
 

@@ -137,7 +137,19 @@ fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
 }
 
 /// The same for the TOML settings of ChatGPT and Codex. Comments are kept.
-fn with_toml_server(settings: &str, command: &str) -> Result<Option<String>> {
+fn with_toml_server(settings: &str, us: &str) -> Result<Option<String>> {
+    if cfg!(windows) {
+        // On some computers ChatGPT cannot start our program itself, while the
+        // same command works through cmd.exe.
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let cmd = format!(r"{windows}\System32\cmd.exe");
+        with_toml_command(settings, &cmd, &["/c", us, "mcp"])
+    } else {
+        with_toml_command(settings, us, &["mcp"])
+    }
+}
+
+fn with_toml_command(settings: &str, command: &str, args: &[&str]) -> Result<Option<String>> {
     let mut all: DocumentMut = settings
         .trim_start_matches('\u{feff}')
         .parse()
@@ -149,25 +161,28 @@ fn with_toml_server(settings: &str, command: &str) -> Result<Option<String>> {
         .or_insert(Item::Table(servers))
         .as_table_like_mut()
         .context("the settings file has an unexpected layout")?;
-    let args = value(toml_edit::Array::from_iter(["mcp"]));
+    let new_args = value(toml_edit::Array::from_iter(args.iter().copied()));
     if let Some(server) = servers.get_mut("whatsapp") {
         let server = server
             .as_table_like_mut()
             .context("the settings file has an unexpected layout")?;
         let now = server.get("command").and_then(Item::as_str).unwrap_or("");
-        let same_args = server
+        let now_args: Vec<&str> = server
             .get("args")
             .and_then(Item::as_array)
-            .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp"));
-        if !is_ours(now) || (now == command && same_args) {
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default();
+        let through_cmd = now.to_lowercase().trim_end_matches(".exe").ends_with("cmd")
+            && now_args.iter().any(|arg| is_ours(arg));
+        if !(is_ours(now) || through_cmd) || (now == command && now_args == args) {
             return Ok(None);
         }
         server.insert("command", value(command));
-        server.insert("args", args);
+        server.insert("args", new_args);
     } else {
         let mut server = Table::new();
         server["command"] = value(command);
-        server["args"] = args;
+        server["args"] = new_args;
         servers.insert("whatsapp", Item::Table(server));
     }
     Ok(Some(all.to_string()))
@@ -288,7 +303,7 @@ mod tests {
     #[test]
     fn chatgpt_gets_the_server_once_and_the_rest_is_kept() {
         let before = "# mine\nmodel = \"x\" # fast\n\n[mcp_servers.other]\ncommand = \"y\"\n";
-        let after = with_toml_server(before, r"C:\a b\whatsapp-mcp.exe")
+        let after = with_toml_command(before, r"C:\a b\whatsapp-mcp.exe", &["mcp"])
             .unwrap()
             .unwrap();
         assert!(after.starts_with(before), "{after}");
@@ -297,17 +312,20 @@ mod tests {
         assert_eq!(server["command"].as_str(), Some(r"C:\a b\whatsapp-mcp.exe"));
         assert_eq!(server["args"][0].as_str(), Some("mcp"));
         assert!(
-            with_toml_server(&after, r"C:\a b\whatsapp-mcp.exe")
+            with_toml_command(&after, r"C:\a b\whatsapp-mcp.exe", &["mcp"])
                 .unwrap()
                 .is_none()
         );
-        let new = with_toml_server("", "y").unwrap().unwrap();
+        let new = with_toml_command("", "y", &["mcp"]).unwrap().unwrap();
         assert!(new.starts_with("[mcp_servers.whatsapp]"), "{new}");
         for broken in ["[", "mcp_servers = 1"] {
-            assert!(with_toml_server(broken, "y").is_err(), "{broken}");
+            assert!(
+                with_toml_command(broken, "y", &["mcp"]).is_err(),
+                "{broken}"
+            );
         }
         // Also when the servers are written on one line.
-        let inline = with_toml_server("mcp_servers = { a = { command = \"b\" } }", "y")
+        let inline = with_toml_command("mcp_servers = { a = { command = \"b\" } }", "y", &["mcp"])
             .unwrap()
             .unwrap();
         let v: DocumentMut = inline.parse().unwrap();
@@ -330,20 +348,45 @@ mod tests {
             assert!(with_server(&after, us).unwrap().is_none());
 
             let toml = format!("[mcp_servers.whatsapp]\ncommand = '{wrong}'\nenabled = true\n");
-            let after = with_toml_server(&toml, us).unwrap().unwrap();
+            let after = with_toml_command(&toml, us, &["mcp"]).unwrap().unwrap();
             let v: DocumentMut = after.parse().unwrap();
             let server = &v["mcp_servers"]["whatsapp"];
             assert_eq!(server["command"].as_str(), Some(us));
             assert_eq!(server["args"][0].as_str(), Some("mcp"));
             assert_eq!(server["enabled"].as_bool(), Some(true));
-            assert!(with_toml_server(&after, us).unwrap().is_none());
+            assert!(with_toml_command(&after, us, &["mcp"]).unwrap().is_none());
         }
         for other in ["docker", "/opt/whatsapp-mcp/bridge", "uv"] {
             let json = json!({"mcpServers": {"whatsapp": {"command": other}}}).to_string();
             assert!(with_server(&json, us).unwrap().is_none(), "{other}");
             let toml = format!("[mcp_servers.whatsapp]\ncommand = \"{other}\"\n");
-            assert!(with_toml_server(&toml, us).unwrap().is_none(), "{other}");
+            assert!(
+                with_toml_command(&toml, us, &["mcp"]).unwrap().is_none(),
+                "{other}"
+            );
         }
+    }
+
+    #[test]
+    fn chatgpt_on_windows_starts_us_through_cmd() {
+        let us = r"C:\Users\A B\whatsapp-mcp.exe";
+        let cmd = r"C:\Windows\System32\cmd.exe";
+        let args = ["/c", us, "mcp"];
+        let direct = with_toml_command("", us, &["mcp"]).unwrap().unwrap();
+        let old = r"C:\old\whatsapp-mcp.exe";
+        let moved = with_toml_command("", cmd, &["/c", old, "mcp"])
+            .unwrap()
+            .unwrap();
+        for before in ["", &direct, &moved] {
+            let after = with_toml_command(before, cmd, &args).unwrap().unwrap();
+            let v: DocumentMut = after.parse().unwrap();
+            let server = &v["mcp_servers"]["whatsapp"];
+            assert_eq!(server["command"].as_str(), Some(cmd));
+            assert_eq!(server["args"][1].as_str(), Some(us));
+            assert!(with_toml_command(&after, cmd, &args).unwrap().is_none());
+        }
+        let other = "[mcp_servers.whatsapp]\ncommand = \"cmd\"\nargs = [\"/c\", \"npx\"]\n";
+        assert!(with_toml_command(other, cmd, &args).unwrap().is_none());
     }
 
     #[cfg(unix)]

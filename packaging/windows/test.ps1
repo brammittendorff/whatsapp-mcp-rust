@@ -57,7 +57,9 @@ Get-Content "$env:RUNNER_TEMP\setup.txt" -TotalCount 12 | Out-Host
 $server = (Get-Content "$claude\claude_desktop_config.json" -Raw | ConvertFrom-Json).mcpServers.whatsapp
 Check 'Claude Desktop is connected' ($server.command -eq $exe -and $server.args -eq 'mcp')
 $toml = Get-Content "$codex\config.toml" -Raw
-Check 'ChatGPT desktop is connected' ($toml.Contains('[mcp_servers.whatsapp]') -and $toml.Contains($exe))
+Check 'ChatGPT desktop is connected' ($toml.Contains('[mcp_servers.whatsapp]') -and $toml.Contains($exe) -and $toml.Contains('cmd.exe'))
+$answers = @($requests | & "$env:SystemRoot\System32\cmd.exe" /c $exe mcp)
+Check 'ChatGPT desktop gets its answers through cmd' ($answers.Count -eq 2 -and $answers[1] -match '"send"')
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Packages\Claude_test", $chatgpt, $codex
 Remove-Item Env:CODEX_HOME
 
