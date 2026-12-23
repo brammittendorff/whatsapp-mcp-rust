@@ -87,6 +87,17 @@ begin
     RenameFile(Path, Path + '.old');
 end;
 
+{ Deployment tools can run this as Windows itself, where no user can find it. }
+function InitializeSetup(): Boolean;
+begin
+  Result := Pos('\systemprofile\', Lowercase(ExpandConstant('{localappdata}') + '\')) = 0;
+  if not Result then
+  begin
+    Log('This was started as SYSTEM. Install it as the user instead.');
+    SuppressibleMsgBox('Install WhatsApp MCP as the user who will use it, not as SYSTEM.', mbCriticalError, MB_OK, IDOK);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;

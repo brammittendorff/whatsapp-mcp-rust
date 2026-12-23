@@ -128,6 +128,8 @@ pub fn data_base() -> Result<PathBuf> {
     std::env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        // Some MCP clients pass on only a few variables.
+        .or_else(|| Some(std::env::home_dir()?.join(r"AppData\Local")))
         .context("LOCALAPPDATA is not set")
 }
 
@@ -230,6 +232,24 @@ pub fn start_service() -> Result<()> {
         unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
     }
     Command::new(&launcher)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("cannot start {}", launcher.display()))?;
+    Ok(())
+}
+
+/// Starts the service for an MCP client. Explorer does it for us: what a packaged
+/// app starts itself gets its own copy of the data folder, and ends with the app.
+pub fn wake_service() -> Result<()> {
+    let launcher = std::env::current_exe()?.with_file_name(LAUNCHER);
+    if !launcher.is_file() {
+        bail!("{} is missing", launcher.display());
+    }
+    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    Command::new(PathBuf::from(windows).join("explorer.exe"))
+        .arg(&launcher)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

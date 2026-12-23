@@ -2,7 +2,7 @@ use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use tokio::net::{UnixListener, UnixStream};
@@ -83,6 +83,17 @@ pub fn start_service() -> Result<()> {
     if !started.is_ok_and(|s| s.success()) {
         bail!("could not start the service; try: {START_HINT}");
     }
+    Ok(())
+}
+
+/// Starts the service for an MCP client, whose answers go to our output.
+pub fn wake_service() -> Result<()> {
+    Command::new("systemctl")
+        .args(["--user", "start", "whatsapp-mcp"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
     Ok(())
 }
 

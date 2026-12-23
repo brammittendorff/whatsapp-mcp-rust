@@ -105,6 +105,9 @@ Check 'the path has it once' (@([Environment]::GetEnvironmentVariable('Path', 'U
 Check 'it stops' (-not (Get-Process whatsapp-mcp -ErrorAction Ignore))
 & $exe start
 Check 'it starts' (Running)
+& $exe stop
+$answers = @($requests | & $exe mcp)
+Check 'an MCP client starts the service when needed' ($answers.Count -eq 2 -and (Running))
 
 $p = Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
 $p.WaitForExit(60000) | Out-Null

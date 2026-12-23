@@ -276,6 +276,8 @@ Start with `whatsapp-mcp status`.
 | What you see | What to do |
 |---|---|
 | "the whatsapp-mcp service is not running" | Linux: `systemctl --user enable --now whatsapp-mcp`, without `sudo`. Windows: `whatsapp-mcp start` |
+| ChatGPT or Claude cannot reach the command | Run `whatsapp-mcp setup` (Windows: **Set up WhatsApp MCP** in the Start menu), which also repairs a command added by hand, then restart the app |
+| It does not start on a computer managed by your company, for example with Intune | The programs are not signed, so company policy may block them. Ask your IT department to allow them, and to install in *user* context, not as SYSTEM |
 | WhatsApp is no longer linked, or state `unpaired` | Ask Claude to "link my WhatsApp", or run `whatsapp-mcp pair`, and scan the code |
 | State `outdated` | WhatsApp no longer accepts this version: [update](#updating) |
 | The QR code does not scan | Make the terminal larger, so that the lines do not wrap |

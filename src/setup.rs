@@ -20,7 +20,7 @@ pub enum Client {
     },
     /// Claude Desktop, which reads a settings file.
     Desktop(PathBuf),
-    /// The ChatGPT desktop app without the Codex command. Both read this file.
+    /// The ChatGPT desktop app and Codex, which share this settings file.
     ChatGpt(PathBuf),
 }
 
@@ -29,11 +29,11 @@ impl Client {
         match self {
             Self::Terminal { name, .. } => name,
             Self::Desktop(_) => "Claude Desktop",
-            Self::ChatGpt(_) => "ChatGPT desktop",
+            Self::ChatGpt(_) => "ChatGPT desktop and Codex",
         }
     }
 
-    /// Returns false when it already has a server called whatsapp.
+    /// Returns false when it already has a working server called whatsapp.
     pub fn add(&self) -> Result<bool> {
         let us = std::env::current_exe()?;
         let us = us.to_str().context("the program path is not UTF-8")?;
@@ -95,7 +95,17 @@ fn add_to_file(
     Ok(true)
 }
 
-/// The settings with our server added, or `None` when there is one already.
+/// Whether a command was meant to start this program, also when it was typed
+/// by hand with quotes, without its folder or with the argument behind it.
+/// Something else, such as Docker, is left alone.
+fn is_ours(command: &str) -> bool {
+    let command = command.replace('"', "").trim().to_lowercase();
+    let name = command.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = name.strip_suffix(" mcp").unwrap_or(name).trim();
+    name.strip_suffix(".exe").unwrap_or(name) == "whatsapp-mcp"
+}
+
+/// The settings with our server added or repaired, or `None` when there is one already.
 fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
     let settings = settings.trim_start_matches('\u{feff}').trim();
     let mut all: Value = match settings {
@@ -109,13 +119,20 @@ fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .context("the settings file has an unexpected layout")?;
-    if servers.contains_key("whatsapp") {
-        return Ok(None);
+    if let Some(server) = servers.get_mut("whatsapp") {
+        let args = json!(["mcp"]);
+        let now = server["command"].as_str().unwrap_or_default();
+        if !is_ours(now) || (now == command && server["args"] == args) {
+            return Ok(None);
+        }
+        server["command"] = command.into();
+        server["args"] = args;
+    } else {
+        servers.insert(
+            "whatsapp".into(),
+            json!({"command": command, "args": ["mcp"]}),
+        );
     }
-    servers.insert(
-        "whatsapp".into(),
-        json!({"command": command, "args": ["mcp"]}),
-    );
     Ok(Some(serde_json::to_string_pretty(&all)? + "\n"))
 }
 
@@ -132,13 +149,27 @@ fn with_toml_server(settings: &str, command: &str) -> Result<Option<String>> {
         .or_insert(Item::Table(servers))
         .as_table_like_mut()
         .context("the settings file has an unexpected layout")?;
-    if servers.contains_key("whatsapp") {
-        return Ok(None);
+    let args = value(toml_edit::Array::from_iter(["mcp"]));
+    if let Some(server) = servers.get_mut("whatsapp") {
+        let server = server
+            .as_table_like_mut()
+            .context("the settings file has an unexpected layout")?;
+        let now = server.get("command").and_then(Item::as_str).unwrap_or("");
+        let same_args = server
+            .get("args")
+            .and_then(Item::as_array)
+            .is_some_and(|a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp"));
+        if !is_ours(now) || (now == command && same_args) {
+            return Ok(None);
+        }
+        server.insert("command", value(command));
+        server.insert("args", args);
+    } else {
+        let mut server = Table::new();
+        server["command"] = value(command);
+        server["args"] = args;
+        servers.insert("whatsapp", Item::Table(server));
     }
-    let mut server = Table::new();
-    server["command"] = value(command);
-    server["args"] = value(toml_edit::Array::from_iter(["mcp"]));
-    servers.insert("whatsapp", Item::Table(server));
     Ok(Some(all.to_string()))
 }
 
@@ -184,13 +215,9 @@ pub fn clients() -> Vec<Client> {
         });
     }
     found.extend(desktop);
-    if let Some(program) = find("codex") {
-        found.push(Client::Terminal {
-            name: "ChatGPT desktop and Codex",
-            program,
-            scope: &[],
-        });
-    } else if let Some(dir) = codex_dir().filter(|dir| dir.is_dir() || os::has_chatgpt()) {
+    if let Some(dir) =
+        codex_dir().filter(|dir| dir.is_dir() || os::has_chatgpt() || find("codex").is_some())
+    {
         found.push(Client::ChatGpt(dir.join("config.toml")));
     }
     found
@@ -236,7 +263,11 @@ mod tests {
             r"C:\a b\whatsapp-mcp.exe"
         );
         assert_eq!(v["mcpServers"]["whatsapp"]["args"], json!(["mcp"]));
-        assert!(with_server(&after, "y").unwrap().is_none());
+        assert!(
+            with_server(&after, r"C:\a b\whatsapp-mcp.exe")
+                .unwrap()
+                .is_none()
+        );
         assert!(with_server("", "y").unwrap().is_some());
         for broken in ["{", "[]", "{\"mcpServers\": 1}"] {
             assert!(with_server(broken, "y").is_err(), "{broken}");
@@ -265,7 +296,11 @@ mod tests {
         let server = &v["mcp_servers"]["whatsapp"];
         assert_eq!(server["command"].as_str(), Some(r"C:\a b\whatsapp-mcp.exe"));
         assert_eq!(server["args"][0].as_str(), Some("mcp"));
-        assert!(with_toml_server(&after, "y").unwrap().is_none());
+        assert!(
+            with_toml_server(&after, r"C:\a b\whatsapp-mcp.exe")
+                .unwrap()
+                .is_none()
+        );
         let new = with_toml_server("", "y").unwrap().unwrap();
         assert!(new.starts_with("[mcp_servers.whatsapp]"), "{new}");
         for broken in ["[", "mcp_servers = 1"] {
@@ -277,6 +312,38 @@ mod tests {
             .unwrap();
         let v: DocumentMut = inline.parse().unwrap();
         assert_eq!(v["mcp_servers"]["whatsapp"]["command"].as_str(), Some("y"));
+    }
+
+    #[test]
+    fn a_wrong_command_is_repaired_and_another_program_is_kept() {
+        let us = r"C:\new\whatsapp-mcp.exe";
+        for wrong in [
+            "whatsapp-mcp",
+            "whatsapp-mcp mcp",
+            r#""C:\old\whatsapp-mcp.exe" mcp"#,
+        ] {
+            let json = json!({"mcpServers": {"whatsapp": {"command": wrong, "env": {"A": "b"}}}});
+            let after = with_server(&json.to_string(), us).unwrap().unwrap();
+            let v: Value = serde_json::from_str(&after).unwrap();
+            let expected = json!({"command": us, "args": ["mcp"], "env": {"A": "b"}});
+            assert_eq!(v["mcpServers"]["whatsapp"], expected);
+            assert!(with_server(&after, us).unwrap().is_none());
+
+            let toml = format!("[mcp_servers.whatsapp]\ncommand = '{wrong}'\nenabled = true\n");
+            let after = with_toml_server(&toml, us).unwrap().unwrap();
+            let v: DocumentMut = after.parse().unwrap();
+            let server = &v["mcp_servers"]["whatsapp"];
+            assert_eq!(server["command"].as_str(), Some(us));
+            assert_eq!(server["args"][0].as_str(), Some("mcp"));
+            assert_eq!(server["enabled"].as_bool(), Some(true));
+            assert!(with_toml_server(&after, us).unwrap().is_none());
+        }
+        for other in ["docker", "/opt/whatsapp-mcp/bridge", "uv"] {
+            let json = json!({"mcpServers": {"whatsapp": {"command": other}}}).to_string();
+            assert!(with_server(&json, us).unwrap().is_none(), "{other}");
+            let toml = format!("[mcp_servers.whatsapp]\ncommand = \"{other}\"\n");
+            assert!(with_toml_server(&toml, us).unwrap().is_none(), "{other}");
+        }
     }
 
     #[cfg(unix)]

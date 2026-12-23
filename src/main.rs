@@ -169,7 +169,7 @@ async fn connect() -> Result<os::Stream> {
     let dir = data_dir()?;
     let mut last = None;
     // An MCP client may start at login, just before the service is ready.
-    for _ in 0..20 {
+    for _ in 0..60 {
         match os::connect(&dir).await {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
@@ -187,6 +187,12 @@ async fn connect() -> Result<os::Stream> {
 }
 
 async fn proxy() -> Result<()> {
+    // The app that starts us cannot start the service, so do that here.
+    if os::connect(&data_dir()?).await.is_err()
+        && let Err(e) = os::wake_service()
+    {
+        eprintln!("{e:#}");
+    }
     let (mut from_service, mut to_service) = tokio::io::split(connect().await?);
     let requests = tokio::spawn(async move {
         tokio::io::copy(&mut tokio::io::stdin(), &mut to_service).await?;
@@ -242,7 +248,7 @@ async fn setup(yes: bool) -> Result<()> {
             continue;
         }
         match client.add() {
-            Ok(true) => println!("   {name}: added. Close it completely and start it again."),
+            Ok(true) => println!("   {name}: connected. Close it completely and start it again."),
             Ok(false) => println!("   {name}: already has a whatsapp server."),
             Err(e) => println!("   {name}: could not be added: {e:#}"),
         }
