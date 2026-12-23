@@ -230,8 +230,8 @@ async fn setup(yes: bool) -> Result<()> {
     let clients = setup::clients();
     if clients.is_empty() {
         println!(
-            "   Found no Claude Code, Claude Desktop or Codex. In another MCP client, add a\n   \
-             server with this command: \"{}\" mcp",
+            "   Found no Claude Code, Claude Desktop, ChatGPT desktop or Codex. If you have one,\n   \
+             open it once and run this again. In another MCP client, add a\n   server with this command: \"{}\" mcp",
             std::env::current_exe()?.display()
         );
     }

@@ -11,6 +11,7 @@ install -Dm755 "$binary" "$pkg/usr/bin/whatsapp-mcp"
 for unit in "$root"/packaging/systemd/*; do
     install -Dm644 "$unit" "$pkg/usr/lib/systemd/user/$(basename "$unit")"
 done
+install -Dm644 "$root/packaging/whatsapp-mcp-setup.desktop" "$pkg/usr/share/applications/whatsapp-mcp-setup.desktop"
 install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/whatsapp-mcp-rust/copyright"
 install -Dm644 "$root/README.md" "$pkg/usr/share/doc/whatsapp-mcp-rust/README.md"
 
@@ -37,9 +38,9 @@ cat > "$pkg/DEBIAN/postinst" <<'EOF'
 set -e
 # $2 is the previous version: only explain the setup on a first install.
 if [ "$1" = configure ] && [ -z "$2" ]; then
-    echo "Finish the setup as your normal user, not as root:"
-    echo "  systemctl --user enable --now whatsapp-mcp"
-    echo "  whatsapp-mcp pair"
+    echo "Open \"Set up WhatsApp MCP\" from your applications to link your phone and"
+    echo "connect Claude and ChatGPT. Or run this as your normal user, not as root:"
+    echo "  whatsapp-mcp setup"
 fi
 EOF
 chmod 755 "$pkg/DEBIAN/postinst"

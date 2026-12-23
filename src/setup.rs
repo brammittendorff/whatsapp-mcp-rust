@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::os;
 
@@ -19,6 +20,8 @@ pub enum Client {
     },
     /// Claude Desktop, which reads a settings file.
     Desktop(PathBuf),
+    /// The ChatGPT desktop app without the Codex command. Both read this file.
+    ChatGpt(PathBuf),
 }
 
 impl Client {
@@ -26,6 +29,7 @@ impl Client {
         match self {
             Self::Terminal { name, .. } => name,
             Self::Desktop(_) => "Claude Desktop",
+            Self::ChatGpt(_) => "ChatGPT desktop",
         }
     }
 
@@ -34,7 +38,8 @@ impl Client {
         let us = std::env::current_exe()?;
         let us = us.to_str().context("the program path is not UTF-8")?;
         let (program, scope) = match self {
-            Self::Desktop(file) => return add_to_file(file, us),
+            Self::Desktop(file) => return add_to_file(file, us, with_server),
+            Self::ChatGpt(file) => return add_to_file(file, us, with_toml_server),
             Self::Terminal { program, scope, .. } => (program, scope),
         };
         let known = Command::new(program)
@@ -60,20 +65,33 @@ impl Client {
     }
 }
 
-fn add_to_file(file: &Path, command: &str) -> Result<bool> {
+fn add_to_file(
+    file: &Path,
+    command: &str,
+    edit: fn(&str, &str) -> Result<Option<String>>,
+) -> Result<bool> {
     let text = match std::fs::read_to_string(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other?,
     };
-    let Some(new) = with_server(&text, command)
-        .with_context(|| format!("{} was left as it is", file.display()))?
+    let Some(new) =
+        edit(&text, command).with_context(|| format!("{} was left as it is", file.display()))?
     else {
         return Ok(false);
     };
+    // The file itself, when the settings are a link to somewhere else.
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     // Never leaves a half-written file behind.
-    let temp = file.with_extension("json.new");
+    let temp = file.with_extension("new");
+    if file.exists() {
+        // Keeps the permissions: there may be keys in it.
+        std::fs::copy(&file, &temp)?;
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     std::fs::write(&temp, new)?;
-    std::fs::rename(&temp, file)?;
+    std::fs::rename(&temp, &file)?;
     Ok(true)
 }
 
@@ -99,6 +117,37 @@ fn with_server(settings: &str, command: &str) -> Result<Option<String>> {
         json!({"command": command, "args": ["mcp"]}),
     );
     Ok(Some(serde_json::to_string_pretty(&all)? + "\n"))
+}
+
+/// The same for the TOML settings of ChatGPT and Codex. Comments are kept.
+fn with_toml_server(settings: &str, command: &str) -> Result<Option<String>> {
+    let mut all: DocumentMut = settings
+        .trim_start_matches('\u{feff}')
+        .parse()
+        .context("the settings file is not valid TOML")?;
+    let mut servers = Table::new();
+    servers.set_implicit(true);
+    let servers = all
+        .entry("mcp_servers")
+        .or_insert(Item::Table(servers))
+        .as_table_like_mut()
+        .context("the settings file has an unexpected layout")?;
+    if servers.contains_key("whatsapp") {
+        return Ok(None);
+    }
+    let mut server = Table::new();
+    server["command"] = value(command);
+    server["args"] = value(toml_edit::Array::from_iter(["mcp"]));
+    servers.insert("whatsapp", Item::Table(server));
+    Ok(Some(all.to_string()))
+}
+
+/// Where ChatGPT and Codex keep their settings.
+fn codex_dir() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| Some(std::env::home_dir()?.join(".codex")))
 }
 
 fn find(program: &str) -> Option<PathBuf> {
@@ -137,10 +186,12 @@ pub fn clients() -> Vec<Client> {
     found.extend(desktop);
     if let Some(program) = find("codex") {
         found.push(Client::Terminal {
-            name: "Codex",
+            name: "ChatGPT desktop and Codex",
             program,
             scope: &[],
         });
+    } else if let Some(dir) = codex_dir().filter(|dir| dir.is_dir() || os::has_chatgpt()) {
+        found.push(Client::ChatGpt(dir.join("config.toml")));
     }
     found
 }
@@ -196,10 +247,49 @@ mod tests {
     fn a_broken_settings_file_is_not_touched() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("claude_desktop_config.json");
-        assert!(add_to_file(&file, "x").unwrap());
-        assert!(!add_to_file(&file, "x").unwrap());
+        assert!(add_to_file(&file, "x", with_server).unwrap());
+        assert!(!add_to_file(&file, "x", with_server).unwrap());
         std::fs::write(&file, "{oops").unwrap();
-        assert!(add_to_file(&file, "x").is_err());
+        assert!(add_to_file(&file, "x", with_server).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn chatgpt_gets_the_server_once_and_the_rest_is_kept() {
+        let before = "# mine\nmodel = \"x\" # fast\n\n[mcp_servers.other]\ncommand = \"y\"\n";
+        let after = with_toml_server(before, r"C:\a b\whatsapp-mcp.exe")
+            .unwrap()
+            .unwrap();
+        assert!(after.starts_with(before), "{after}");
+        let v: DocumentMut = after.parse().unwrap();
+        let server = &v["mcp_servers"]["whatsapp"];
+        assert_eq!(server["command"].as_str(), Some(r"C:\a b\whatsapp-mcp.exe"));
+        assert_eq!(server["args"][0].as_str(), Some("mcp"));
+        assert!(with_toml_server(&after, "y").unwrap().is_none());
+        let new = with_toml_server("", "y").unwrap().unwrap();
+        assert!(new.starts_with("[mcp_servers.whatsapp]"), "{new}");
+        for broken in ["[", "mcp_servers = 1"] {
+            assert!(with_toml_server(broken, "y").is_err(), "{broken}");
+        }
+        // Also when the servers are written on one line.
+        let inline = with_toml_server("mcp_servers = { a = { command = \"b\" } }", "y")
+            .unwrap()
+            .unwrap();
+        let v: DocumentMut = inline.parse().unwrap();
+        assert_eq!(v["mcp_servers"]["whatsapp"]["command"].as_str(), Some("y"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_settings_file_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("new").join("config.toml");
+        assert!(add_to_file(&file, "x", with_toml_server).unwrap());
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(add_to_file(&file, "x", with_toml_server).unwrap());
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

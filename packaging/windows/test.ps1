@@ -39,6 +39,28 @@ $requests = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}', '{"jso
 $answers = @($requests | & $exe mcp)
 Check 'an MCP client gets its answers and the connection ends' ($answers.Count -eq 2 -and $answers[1] -match '"send"')
 
+# The desktop apps, as they look before anything was set up in them.
+$claude = "$env:LOCALAPPDATA\Packages\Claude_test\LocalCache\Roaming\Claude"
+$chatgpt = "$env:LOCALAPPDATA\Packages\OpenAI.Test"
+$codex = "$env:RUNNER_TEMP\codex"
+New-Item -ItemType Directory -Force $claude, $chatgpt | Out-Null
+$pathNow = $env:PATH
+$env:CODEX_HOME = $codex
+$env:PATH = "$env:SystemRoot\System32"
+# It waits for a phone at the end, which nobody has here.
+$p = Start-Process $exe 'setup', '--yes' -RedirectStandardOutput "$env:RUNNER_TEMP\setup.txt" -PassThru
+$env:PATH = $pathNow
+for ($i = 0; $i -lt 30 -and -not (Test-Path "$codex\config.toml"); $i++) { Start-Sleep 1 }
+Start-Sleep 1
+if (-not $p.HasExited) { $p.Kill() }
+Get-Content "$env:RUNNER_TEMP\setup.txt" -TotalCount 12 | Out-Host
+$server = (Get-Content "$claude\claude_desktop_config.json" -Raw | ConvertFrom-Json).mcpServers.whatsapp
+Check 'Claude Desktop is connected' ($server.command -eq $exe -and $server.args -eq 'mcp')
+$toml = Get-Content "$codex\config.toml" -Raw
+Check 'ChatGPT desktop is connected' ($toml.Contains('[mcp_servers.whatsapp]') -and $toml.Contains($exe))
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Packages\Claude_test", $chatgpt, $codex
+Remove-Item Env:CODEX_HOME
+
 & $exe config keep 2 weeks | Out-Null
 $old = (Service).ProcessId
 Stop-Process -Id $old -Force

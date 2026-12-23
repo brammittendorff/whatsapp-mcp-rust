@@ -33,11 +33,11 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignor
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "whatsapp-mcp"; ValueData: """{app}\whatsapp-mcp-background.exe"""; Flags: uninsdeletevalue
 
 [Icons]
-Name: "{autoprograms}\Set up WhatsApp MCP"; Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup & pause"""; WorkingDir: "{%USERPROFILE}"
+Name: "{autoprograms}\Set up WhatsApp MCP"; Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup --yes & pause"""; WorkingDir: "{%USERPROFILE}"
 
 [Run]
 Filename: "{app}\whatsapp-mcp-background.exe"; Flags: nowait
-Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup & pause"""; WorkingDir: "{%USERPROFILE}"; Description: "Link my phone and connect my AI clients"; Flags: postinstall skipifsilent nowait
+Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup --yes & pause"""; WorkingDir: "{%USERPROFILE}"; Description: "Link my phone and connect my AI clients"; Flags: postinstall skipifsilent nowait
 
 [UninstallRun]
 Filename: "{app}\whatsapp-mcp.exe"; Parameters: "stop"; Flags: runhidden; RunOnceId: "stop"

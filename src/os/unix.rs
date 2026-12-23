@@ -88,6 +88,11 @@ pub fn start_service() -> Result<()> {
 
 pub fn prepare_terminal() {}
 
+/// Whether ChatGPT is installed but was never opened. Not known here.
+pub fn has_chatgpt() -> bool {
+    false
+}
+
 /// Where Claude Desktop may keep its settings.
 pub fn claude_desktop_dirs() -> Vec<PathBuf> {
     std::env::home_dir()

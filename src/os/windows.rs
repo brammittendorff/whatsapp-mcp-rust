@@ -333,6 +333,16 @@ pub fn prepare_terminal() {
     }
 }
 
+/// Whether ChatGPT or Codex is installed from the Microsoft Store.
+pub fn has_chatgpt() -> bool {
+    std::env::var_os("LOCALAPPDATA")
+        .and_then(|dir| std::fs::read_dir(PathBuf::from(dir).join("Packages")).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|package| package.file_name().to_string_lossy().starts_with("OpenAI."))
+}
+
 /// Where Claude Desktop may keep its settings. Newer versions are installed as
 /// a Windows package, which has its own copy of the usual folder.
 pub fn claude_desktop_dirs() -> Vec<PathBuf> {
