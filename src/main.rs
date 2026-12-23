@@ -265,22 +265,6 @@ async fn setup(yes: bool) -> Result<()> {
     if let Some(account) = now["account"].as_str() {
         println!("   Already linked to {account}.");
     } else {
-        // Only matters before linking: history is sent once.
-        loop {
-            let keep = setup::ask(
-                "   How long should messages be kept, such as 3 months or forever? [1 month]",
-            )?;
-            if keep.is_empty() {
-                break; // Also when nobody is there to answer.
-            }
-            match control
-                .send("whatsapp/settings", json!({"keep": keep}))
-                .await
-            {
-                Ok(_) => break,
-                Err(e) => println!("   {e:#}"),
-            }
-        }
         pair().await?;
     }
     println!("\nDone. Try asking: which WhatsApp messages still need an answer from me?");
