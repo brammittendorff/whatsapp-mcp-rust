@@ -33,11 +33,11 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignor
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "whatsapp-mcp"; ValueData: """{app}\whatsapp-mcp-background.exe"""; Flags: uninsdeletevalue
 
 [Icons]
-Name: "{autoprograms}\Set up WhatsApp MCP"; Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup & pause"""; WorkingDir: "{%USERPROFILE}"
+Name: "{autoprograms}\Set up WhatsApp MCP"; Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup --yes & pause"""; WorkingDir: "{%USERPROFILE}"
 
 [Run]
 Filename: "{app}\whatsapp-mcp-background.exe"; Flags: nowait
-Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup & pause"""; WorkingDir: "{%USERPROFILE}"; Description: "Link my phone and connect my AI clients"; Flags: postinstall skipifsilent nowait
+Filename: "{cmd}"; Parameters: "/c ""mode con cols=100 lines=45 >nul & ""{app}\whatsapp-mcp.exe"" setup --yes & pause"""; WorkingDir: "{%USERPROFILE}"; Description: "Link my phone and connect my AI clients"; Flags: postinstall skipifsilent nowait
 
 [UninstallRun]
 Filename: "{app}\whatsapp-mcp.exe"; Parameters: "stop"; Flags: runhidden; RunOnceId: "stop"
@@ -85,6 +85,17 @@ begin
   DeleteFile(Path + '.old');
   if FileExists(Path) and not DeleteFile(Path) then
     RenameFile(Path, Path + '.old');
+end;
+
+{ Deployment tools can run this as Windows itself, where no user can find it. }
+function InitializeSetup(): Boolean;
+begin
+  Result := Pos('\systemprofile\', Lowercase(ExpandConstant('{localappdata}') + '\')) = 0;
+  if not Result then
+  begin
+    Log('This was started as SYSTEM. Install it as the user instead.');
+    SuppressibleMsgBox('Install WhatsApp MCP as the user who will use it, not as SYSTEM.', mbCriticalError, MB_OK, IDOK);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

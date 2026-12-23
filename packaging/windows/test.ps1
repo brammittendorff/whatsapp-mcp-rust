@@ -39,6 +39,30 @@ $requests = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}', '{"jso
 $answers = @($requests | & $exe mcp)
 Check 'an MCP client gets its answers and the connection ends' ($answers.Count -eq 2 -and $answers[1] -match '"send"')
 
+# The desktop apps, as they look before anything was set up in them.
+$claude = "$env:LOCALAPPDATA\Packages\Claude_test\LocalCache\Roaming\Claude"
+$chatgpt = "$env:LOCALAPPDATA\Packages\OpenAI.Test"
+$codex = "$env:RUNNER_TEMP\codex"
+New-Item -ItemType Directory -Force $claude, $chatgpt | Out-Null
+$pathNow = $env:PATH
+$env:CODEX_HOME = $codex
+$env:PATH = "$env:SystemRoot\System32"
+# It waits for a phone at the end, which nobody has here.
+$p = Start-Process $exe 'setup', '--yes' -RedirectStandardOutput "$env:RUNNER_TEMP\setup.txt" -PassThru
+$env:PATH = $pathNow
+for ($i = 0; $i -lt 30 -and -not (Test-Path "$codex\config.toml"); $i++) { Start-Sleep 1 }
+Start-Sleep 1
+if (-not $p.HasExited) { $p.Kill() }
+Get-Content "$env:RUNNER_TEMP\setup.txt" -TotalCount 12 | Out-Host
+$server = (Get-Content "$claude\claude_desktop_config.json" -Raw | ConvertFrom-Json).mcpServers.whatsapp
+Check 'Claude Desktop is connected' ($server.command -like '*\cmd.exe' -and ($server.args -join '|') -eq "/c|$exe|mcp")
+$toml = Get-Content "$codex\config.toml" -Raw
+Check 'ChatGPT desktop is connected' ($toml.Contains('[mcp_servers.whatsapp]') -and $toml.Contains($exe) -and $toml.Contains('cmd.exe'))
+$answers = @($requests | & "$env:SystemRoot\System32\cmd.exe" /c $exe mcp)
+Check 'the desktop apps get their answers through cmd' ($answers.Count -eq 2 -and $answers[1] -match '"send"')
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Packages\Claude_test", $chatgpt, $codex
+Remove-Item Env:CODEX_HOME
+
 & $exe config keep 2 weeks | Out-Null
 $old = (Service).ProcessId
 Stop-Process -Id $old -Force
@@ -83,6 +107,9 @@ Check 'the path has it once' (@([Environment]::GetEnvironmentVariable('Path', 'U
 Check 'it stops' (-not (Get-Process whatsapp-mcp -ErrorAction Ignore))
 & $exe start
 Check 'it starts' (Running)
+& $exe stop
+$answers = @($requests | & $exe mcp)
+Check 'an MCP client starts the service when needed' ($answers.Count -eq 2 -and (Running))
 
 $p = Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru
 $p.WaitForExit(60000) | Out-Null

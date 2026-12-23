@@ -8,7 +8,7 @@ WhatsApp for Claude and other [MCP](https://modelcontextprotocol.io) clients. On
 - **No open port by default.** MCP clients use a local connection that only your user can open. An HTTP API with OpenAPI docs is optional.
 - **Follows WhatsApp's version.** The current WhatsApp Web version is looked up when connecting.
 
-**In short:** [install it](#install), run `whatsapp-mcp setup` to [link your phone and connect Claude or Codex](#set-it-up-for-yourself), and ask away:
+**In short:** [install it](#install), run `whatsapp-mcp setup` to [link your phone and connect Claude, ChatGPT or Codex](#set-it-up-for-yourself), and ask away:
 
 > - Which WhatsApp messages still need an answer from me?
 > - What did we agree on in the Book club group this week?
@@ -23,7 +23,7 @@ More: [what is stored](#what-is-stored) · [photos and videos](#photos-and-video
 For Windows 10 and 11:
 
 1. Download [**whatsapp-mcp-setup.exe**](https://github.com/brammittendorff/whatsapp-mcp-rust/releases/latest/download/whatsapp-mcp-setup.exe) and run it. You do not need administrator rights.
-2. A window opens. Choose which AI clients to connect.
+2. A window opens. It adds WhatsApp to Claude Code, Claude Desktop, the ChatGPT desktop app and Codex, if you have them.
 3. Scan the QR code with WhatsApp > Settings > Linked devices > Link a device.
 4. Close your AI clients completely and start them again.
 
@@ -52,7 +52,7 @@ sudo apt install whatsapp-mcp-rust
 whatsapp-mcp setup
 ```
 
-It starts the service, offers to add WhatsApp to Claude Code, Claude Desktop and Codex, and shows the QR code to scan with your phone. You can run it again at any time.
+It starts the service, offers to add WhatsApp to Claude Code, Claude Desktop, the ChatGPT desktop app and Codex, and shows the QR code to scan with your phone. You can run it again at any time. Or open **Set up WhatsApp MCP** from your applications, which connects all of them without asking.
 
 The service runs while you are logged in. To keep it running when you are not: `loginctl enable-linger`.
 
@@ -71,7 +71,16 @@ For other clients, add a stdio server with the command `whatsapp-mcp` and the ar
 
 </details>
 
-The ChatGPT website and app cannot use it, because the server only runs on your own computer.
+#### ChatGPT
+
+The ChatGPT **desktop app** shares its MCP settings with Codex, in `~/.codex/config.toml`, and `whatsapp-mcp setup` adds WhatsApp there. If setup does not find ChatGPT, open the app once and run it again. Or add it in the app, under **Settings > MCP servers > Add server**: choose STDIO and fill in the command and each argument separately. Then restart the app.
+
+| | Command | Arguments |
+|---|---|---|
+| Linux | `/usr/bin/whatsapp-mcp` | `mcp` |
+| Windows | `C:\Windows\System32\cmd.exe` | `/c`, `C:\Users\YOU\AppData\Local\Programs\whatsapp-mcp\whatsapp-mcp.exe`, `mcp` |
+
+The ChatGPT website does not read these settings, because the server only runs on your own computer.
 
 ### Docker
 
@@ -272,6 +281,8 @@ Start with `whatsapp-mcp status`.
 | What you see | What to do |
 |---|---|
 | "the whatsapp-mcp service is not running" | Linux: `systemctl --user enable --now whatsapp-mcp`, without `sudo`. Windows: `whatsapp-mcp start` |
+| ChatGPT or Claude cannot reach the command | Run `whatsapp-mcp setup` (Windows: **Set up WhatsApp MCP** in the Start menu), which also repairs a command added by hand, then restart the app |
+| It does not start on a computer managed by your company, for example with Intune | The programs are not signed, so company policy may block them. Ask your IT department to allow them, and to install in *user* context, not as SYSTEM |
 | WhatsApp is no longer linked, or state `unpaired` | Ask Claude to "link my WhatsApp", or run `whatsapp-mcp pair`, and scan the code |
 | State `outdated` | WhatsApp no longer accepts this version: [update](#updating) |
 | The QR code does not scan | Make the terminal larger, so that the lines do not wrap |

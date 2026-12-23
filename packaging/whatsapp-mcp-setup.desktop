@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Set up WhatsApp MCP
+Comment=Link your phone and connect Claude, ChatGPT and Codex
+Exec=sh -c "whatsapp-mcp setup --yes; echo; echo Press Enter to close.; read _"
+Icon=phone
+Terminal=true
+Categories=Utility;
